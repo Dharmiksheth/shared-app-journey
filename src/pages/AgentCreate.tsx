@@ -1,0 +1,375 @@
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
+import { Separator } from "@/components/ui/separator";
+import { ArrowLeft, Bot, Play, Upload, Save } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+
+const voices = [
+  { id: "sarah", name: "Sarah", gender: "Female", accent: "American", description: "Professional and warm" },
+  { id: "charlie", name: "Charlie", gender: "Male", accent: "British", description: "Confident and friendly" },
+  { id: "alice", name: "Alice", gender: "Female", accent: "Australian", description: "Energetic and clear" },
+  { id: "roger", name: "Roger", gender: "Male", accent: "American", description: "Authoritative and trustworthy" }
+];
+
+export default function AgentCreate() {
+  const navigate = useNavigate();
+  const [currentTab, setCurrentTab] = useState("basic");
+  const [formData, setFormData] = useState({
+    name: "",
+    description: "",
+    voice: "",
+    language: "english",
+    tone: [50],
+    formality: [50],
+    speakingPace: [50],
+    knowledgeBase: "",
+    firstMessage: "",
+    fallbackResponse: "",
+    crmIntegration: false,
+    recordCalls: true,
+    transcript: true
+  });
+
+  const handleSave = () => {
+    // TODO: Implement save logic
+    console.log("Saving agent:", formData);
+    navigate("/agents");
+  };
+
+  const handleTest = () => {
+    // TODO: Implement test logic
+    console.log("Testing agent configuration");
+  };
+
+  return (
+    <div className="p-6 max-w-4xl mx-auto space-y-6">
+      {/* Header */}
+      <div className="flex items-center gap-4">
+        <Button variant="ghost" size="icon" onClick={() => navigate("/agents")}>
+          <ArrowLeft className="w-4 h-4" />
+        </Button>
+        <div className="flex-1">
+          <h1 className="text-3xl font-bold text-foreground">Create New Agent</h1>
+          <p className="text-muted-foreground">Configure your AI calling agent</p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={handleTest}>
+            <Play className="w-4 h-4 mr-2" />
+            Test Agent
+          </Button>
+          <Button onClick={handleSave}>
+            <Save className="w-4 h-4 mr-2" />
+            Save Agent
+          </Button>
+        </div>
+      </div>
+
+      <Tabs value={currentTab} onValueChange={setCurrentTab}>
+        <TabsList className="grid w-full grid-cols-4">
+          <TabsTrigger value="basic">Basic Info</TabsTrigger>
+          <TabsTrigger value="voice">Voice & Personality</TabsTrigger>
+          <TabsTrigger value="knowledge">Knowledge Base</TabsTrigger>
+          <TabsTrigger value="integrations">Integrations</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="basic" className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Bot className="w-5 h-5" />
+                Agent Information
+              </CardTitle>
+              <CardDescription>
+                Basic configuration for your AI agent
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="name">Agent Name</Label>
+                <Input
+                  id="name"
+                  placeholder="e.g., Sales Pro, Support Helper"
+                  value={formData.name}
+                  onChange={(e) => setFormData({...formData, name: e.target.value})}
+                />
+              </div>
+              
+              <div className="space-y-2">
+                <Label htmlFor="description">Description</Label>
+                <Textarea
+                  id="description"
+                  placeholder="Describe what this agent does and its purpose..."
+                  value={formData.description}
+                  onChange={(e) => setFormData({...formData, description: e.target.value})}
+                  rows={3}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="language">Language</Label>
+                <Select value={formData.language} onValueChange={(value) => setFormData({...formData, language: value})}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="english">English</SelectItem>
+                    <SelectItem value="spanish">Spanish</SelectItem>
+                    <SelectItem value="french">French</SelectItem>
+                    <SelectItem value="german">German</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="firstMessage">First Message</Label>
+                <Textarea
+                  id="firstMessage"
+                  placeholder="Hello! This is [Agent Name] from [Company]. How are you today?"
+                  value={formData.firstMessage}
+                  onChange={(e) => setFormData({...formData, firstMessage: e.target.value})}
+                  rows={2}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="voice" className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Voice Selection</CardTitle>
+              <CardDescription>
+                Choose the voice and personality for your agent
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <div className="space-y-2">
+                <Label>Voice</Label>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {voices.map((voice) => (
+                    <div
+                      key={voice.id}
+                      className={`p-4 border rounded-lg cursor-pointer transition-colors ${
+                        formData.voice === voice.id 
+                          ? 'border-primary bg-primary/5' 
+                          : 'border-border hover:border-primary/50'
+                      }`}
+                      onClick={() => setFormData({...formData, voice: voice.id})}
+                    >
+                      <div className="flex justify-between items-start mb-2">
+                        <h4 className="font-medium">{voice.name}</h4>
+                        <Button variant="ghost" size="sm">
+                          <Play className="w-3 h-3" />
+                        </Button>
+                      </div>
+                      <p className="text-sm text-muted-foreground mb-1">{voice.gender} • {voice.accent}</p>
+                      <p className="text-sm text-muted-foreground">{voice.description}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <Separator />
+
+              <div className="space-y-6">
+                <h4 className="font-medium">Personality Settings</h4>
+                
+                <div className="space-y-4">
+                  <div className="space-y-3">
+                    <div className="flex justify-between">
+                      <Label>Tone</Label>
+                      <span className="text-sm text-muted-foreground">
+                        {formData.tone[0] < 33 ? 'Serious' : formData.tone[0] > 66 ? 'Casual' : 'Professional'}
+                      </span>
+                    </div>
+                    <Slider
+                      value={formData.tone}
+                      onValueChange={(value) => setFormData({...formData, tone: value})}
+                      max={100}
+                      step={1}
+                      className="w-full"
+                    />
+                    <div className="flex justify-between text-xs text-muted-foreground">
+                      <span>Serious</span>
+                      <span>Professional</span>
+                      <span>Casual</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="flex justify-between">
+                      <Label>Formality</Label>
+                      <span className="text-sm text-muted-foreground">
+                        {formData.formality[0] < 33 ? 'Informal' : formData.formality[0] > 66 ? 'Very Formal' : 'Formal'}
+                      </span>
+                    </div>
+                    <Slider
+                      value={formData.formality}
+                      onValueChange={(value) => setFormData({...formData, formality: value})}
+                      max={100}
+                      step={1}
+                      className="w-full"
+                    />
+                    <div className="flex justify-between text-xs text-muted-foreground">
+                      <span>Informal</span>
+                      <span>Formal</span>
+                      <span>Very Formal</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="flex justify-between">
+                      <Label>Speaking Pace</Label>
+                      <span className="text-sm text-muted-foreground">
+                        {formData.speakingPace[0] < 33 ? 'Slow' : formData.speakingPace[0] > 66 ? 'Fast' : 'Normal'}
+                      </span>
+                    </div>
+                    <Slider
+                      value={formData.speakingPace}
+                      onValueChange={(value) => setFormData({...formData, speakingPace: value})}
+                      max={100}
+                      step={1}
+                      className="w-full"
+                    />
+                    <div className="flex justify-between text-xs text-muted-foreground">
+                      <span>Slow</span>
+                      <span>Normal</span>
+                      <span>Fast</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="knowledge" className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Knowledge Base</CardTitle>
+              <CardDescription>
+                Upload documents and configure the agent's knowledge
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
+                <Label>Knowledge Base Content</Label>
+                <Textarea
+                  placeholder="Enter information that the agent should know about your company, products, services, etc..."
+                  value={formData.knowledgeBase}
+                  onChange={(e) => setFormData({...formData, knowledgeBase: e.target.value})}
+                  rows={8}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label>Upload Documents</Label>
+                <div className="border-2 border-dashed border-border rounded-lg p-8 text-center">
+                  <Upload className="w-8 h-8 text-muted-foreground mx-auto mb-4" />
+                  <p className="text-muted-foreground mb-2">
+                    Drag and drop files here, or click to browse
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    Supports PDF, DOC, TXT files (max 10MB each)
+                  </p>
+                  <Button variant="outline" className="mt-4">
+                    Choose Files
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="fallback">Fallback Response</Label>
+                <Textarea
+                  id="fallback"
+                  placeholder="What should the agent say when it doesn't know how to respond?"
+                  value={formData.fallbackResponse}
+                  onChange={(e) => setFormData({...formData, fallbackResponse: e.target.value})}
+                  rows={3}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="integrations" className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Integration Settings</CardTitle>
+              <CardDescription>
+                Configure external integrations and call settings
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <div className="flex items-center justify-between">
+                <div className="space-y-1">
+                  <Label>CRM Integration</Label>
+                  <p className="text-sm text-muted-foreground">
+                    Automatically sync call data and outcomes to your CRM
+                  </p>
+                </div>
+                <Switch
+                  checked={formData.crmIntegration}
+                  onCheckedChange={(checked) => setFormData({...formData, crmIntegration: checked})}
+                />
+              </div>
+
+              <Separator />
+
+              <div className="flex items-center justify-between">
+                <div className="space-y-1">
+                  <Label>Record Calls</Label>
+                  <p className="text-sm text-muted-foreground">
+                    Automatically record all calls for quality and training
+                  </p>
+                </div>
+                <Switch
+                  checked={formData.recordCalls}
+                  onCheckedChange={(checked) => setFormData({...formData, recordCalls: checked})}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <div className="space-y-1">
+                  <Label>Generate Transcripts</Label>
+                  <p className="text-sm text-muted-foreground">
+                    Create text transcripts of all conversations
+                  </p>
+                </div>
+                <Switch
+                  checked={formData.transcript}
+                  onCheckedChange={(checked) => setFormData({...formData, transcript: checked})}
+                />
+              </div>
+
+              <Separator />
+
+              <div className="space-y-4">
+                <Label>CRM Platform</Label>
+                <Select disabled={!formData.crmIntegration}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select CRM platform" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="salesforce">Salesforce</SelectItem>
+                    <SelectItem value="hubspot">HubSpot</SelectItem>
+                    <SelectItem value="pipedrive">Pipedrive</SelectItem>
+                    <SelectItem value="custom">Custom Integration</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}

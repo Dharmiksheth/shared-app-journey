@@ -6,7 +6,11 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import Dashboard from "./pages/Dashboard";
 import Agents from "./pages/Agents";
+import AgentCreate from "./pages/AgentCreate";
+import AgentEdit from "./pages/AgentEdit";
 import Campaigns from "./pages/Campaigns";
+import CampaignCreate from "./pages/CampaignCreate";
+import CampaignEdit from "./pages/CampaignEdit";
 import Contacts from "./pages/Contacts";
 import Monitoring from "./pages/Monitoring";
 import History from "./pages/History";
@@ -31,7 +35,11 @@ const App = () => (
           <Route element={<AppLayout />}>
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/agents" element={<Agents />} />
+            <Route path="/agents/create" element={<AgentCreate />} />
+            <Route path="/agents/:id/edit" element={<AgentEdit />} />
             <Route path="/campaigns" element={<Campaigns />} />
+            <Route path="/campaigns/create" element={<CampaignCreate />} />
+            <Route path="/campaigns/:id/edit" element={<CampaignEdit />} />
             <Route path="/contacts" element={<Contacts />} />
             <Route path="/monitoring" element={<Monitoring />} />
             <Route path="/history" element={<History />} />
