@@ -11,6 +11,9 @@ import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
 import { ArrowLeft, Bot, Play, Upload, Save } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/contexts/AuthContext";
+import { agentAPI } from "@/lib/api";
+import { toast } from "sonner";
 
 const voices = [
   { id: "sarah", name: "Sarah", gender: "Female", accent: "American", description: "Professional and warm" },
@@ -21,7 +24,9 @@ const voices = [
 
 export default function AgentCreate() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [currentTab, setCurrentTab] = useState("basic");
+  const [isSaving, setIsSaving] = useState(false);
   const [formData, setFormData] = useState({
     name: "",
     description: "",
@@ -38,15 +43,58 @@ export default function AgentCreate() {
     transcript: true
   });
 
-  const handleSave = () => {
-    // TODO: Implement save logic
-    console.log("Saving agent:", formData);
-    navigate("/agents");
+  const handleSave = async () => {
+    if (!user) {
+      toast.error("You must be logged in to create an agent");
+      return;
+    }
+
+    if (!formData.name) {
+      toast.error("Please enter an agent name");
+      return;
+    }
+
+    if (!formData.voice) {
+      toast.error("Please select a voice");
+      return;
+    }
+
+    try {
+      setIsSaving(true);
+      await agentAPI.create({
+        name: formData.name,
+        description: formData.description,
+        is_active: true,
+        knowledge_base: formData.knowledgeBase,
+        voice_settings: {
+          voice_id: formData.voice,
+          language: formData.language
+        },
+        personality_settings: {
+          tone: formData.tone[0],
+          formality: formData.formality[0],
+          speaking_pace: formData.speakingPace[0],
+          first_message: formData.firstMessage,
+          fallback_response: formData.fallbackResponse
+        },
+        conversation_flow: {
+          crm_integration: formData.crmIntegration,
+          record_calls: formData.recordCalls,
+          generate_transcript: formData.transcript
+        }
+      });
+      toast.success("Agent created successfully!");
+      navigate("/agents");
+    } catch (error) {
+      console.error("Error creating agent:", error);
+      toast.error("Failed to create agent");
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleTest = () => {
-    // TODO: Implement test logic
-    console.log("Testing agent configuration");
+    toast.info("Test functionality coming soon");
   };
 
   return (
@@ -65,9 +113,9 @@ export default function AgentCreate() {
             <Play className="w-4 h-4 mr-2" />
             Test Agent
           </Button>
-          <Button onClick={handleSave}>
+          <Button onClick={handleSave} disabled={isSaving}>
             <Save className="w-4 h-4 mr-2" />
-            Save Agent
+            {isSaving ? "Saving..." : "Save Agent"}
           </Button>
         </div>
       </div>

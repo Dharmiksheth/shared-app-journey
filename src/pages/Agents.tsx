@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -9,68 +9,72 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Progress } from "@/components/ui/progress";
 import { Bot, Plus, Search, Filter, MoreVertical, Play, Edit, Trash2, Settings } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-
-const mockAgents = [
-  {
-    id: "1",
-    name: "Sales Pro",
-    description: "High-converting sales agent for lead qualification",
-    status: "active",
-    voice: "Sarah",
-    language: "English",
-    totalCalls: 1247,
-    successRate: 78,
-    avgCallDuration: "4:32",
-    lastUsed: "2 hours ago",
-    campaigns: 3
-  },
-  {
-    id: "2", 
-    name: "Support Helper",
-    description: "Customer support agent for technical inquiries",
-    status: "active",
-    voice: "Charlie",
-    language: "English",
-    totalCalls: 892,
-    successRate: 85,
-    avgCallDuration: "6:45",
-    lastUsed: "30 minutes ago",
-    campaigns: 2
-  },
-  {
-    id: "3",
-    name: "Survey Collector",
-    description: "Automated survey and feedback collection agent",
-    status: "inactive",
-    voice: "Alice",
-    language: "English", 
-    totalCalls: 543,
-    successRate: 72,
-    avgCallDuration: "3:18",
-    lastUsed: "1 day ago",
-    campaigns: 1
-  }
-];
+import { useAuth } from "@/contexts/AuthContext";
+import { agentAPI } from "@/lib/api";
+import { toast } from "sonner";
 
 export default function Agents() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [agents, setAgents] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const filteredAgents = mockAgents.filter(agent => {
-    const matchesSearch = agent.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         agent.description.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesStatus = statusFilter === "all" || agent.status === statusFilter;
+  useEffect(() => {
+    if (user) {
+      loadAgents();
+    }
+  }, [user]);
+
+  const loadAgents = async () => {
+    try {
+      setIsLoading(true);
+      const data = await agentAPI.getAll();
+      setAgents(data || []);
+    } catch (error) {
+      console.error("Error loading agents:", error);
+      toast.error("Failed to load agents");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDelete = async (agentId: string) => {
+    if (!confirm("Are you sure you want to delete this agent?")) return;
+    
+    try {
+      await agentAPI.delete(agentId);
+      toast.success("Agent deleted successfully");
+      loadAgents();
+    } catch (error) {
+      console.error("Error deleting agent:", error);
+      toast.error("Failed to delete agent");
+    }
+  };
+
+  const filteredAgents = agents.filter(agent => {
+    const matchesSearch = agent.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                         agent.description?.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesStatus = statusFilter === "all" || 
+                         (statusFilter === "active" && agent.is_active) ||
+                         (statusFilter === "inactive" && !agent.is_active);
     return matchesSearch && matchesStatus;
   });
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case "active": return "bg-success text-success-foreground";
-      case "inactive": return "bg-muted text-muted-foreground";
-      default: return "bg-muted text-muted-foreground";
-    }
+  const getStatusColor = (isActive: boolean) => {
+    return isActive 
+      ? "bg-success text-success-foreground" 
+      : "bg-muted text-muted-foreground";
   };
+
+  if (isLoading) {
+    return (
+      <div className="p-6 flex items-center justify-center">
+        <Bot className="w-8 h-8 animate-pulse text-muted-foreground" />
+      </div>
+    );
+  }
 
   return (
     <div className="p-6 space-y-6">
@@ -125,8 +129,8 @@ export default function Agents() {
                   <div>
                     <CardTitle className="text-lg">{agent.name}</CardTitle>
                     <div className="flex items-center gap-2 mt-1">
-                      <Badge className={getStatusColor(agent.status)} variant="secondary">
-                        {agent.status}
+                      <Badge className={getStatusColor(agent.is_active)} variant="secondary">
+                        {agent.is_active ? "active" : "inactive"}
                       </Badge>
                     </div>
                   </div>
@@ -150,7 +154,7 @@ export default function Agents() {
                       <Settings className="w-4 h-4 mr-2" />
                       Configure
                     </DropdownMenuItem>
-                    <DropdownMenuItem className="text-destructive">
+                    <DropdownMenuItem className="text-destructive" onClick={() => handleDelete(agent.id)}>
                       <Trash2 className="w-4 h-4 mr-2" />
                       Delete
                     </DropdownMenuItem>
@@ -164,40 +168,35 @@ export default function Agents() {
               {/* Voice and Language */}
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Voice:</span>
-                <span className="font-medium">{agent.voice}</span>
+                <span className="font-medium">{agent.voice_settings?.voice_id || "Not set"}</span>
               </div>
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Language:</span>
-                <span className="font-medium">{agent.language}</span>
+                <span className="font-medium">{agent.voice_settings?.language || "English"}</span>
               </div>
 
-              {/* Performance Metrics */}
+              {/* Agent Details */}
               <div className="space-y-3 pt-2 border-t">
                 <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Success Rate</span>
-                  <span className="font-medium">{agent.successRate}%</span>
-                </div>
-                <Progress value={agent.successRate} className="h-2" />
-                
-                <div className="grid grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <span className="text-muted-foreground block">Total Calls</span>
-                    <span className="font-medium">{agent.totalCalls.toLocaleString()}</span>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground block">Avg Duration</span>
-                    <span className="font-medium">{agent.avgCallDuration}</span>
-                  </div>
+                  <span className="text-muted-foreground">Personality Tone</span>
+                  <span className="font-medium">
+                    {agent.personality_settings?.tone < 33 ? 'Serious' : 
+                     agent.personality_settings?.tone > 66 ? 'Casual' : 'Professional'}
+                  </span>
                 </div>
                 
                 <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Active Campaigns:</span>
-                  <span className="font-medium">{agent.campaigns}</span>
+                  <span className="text-muted-foreground">Created:</span>
+                  <span className="font-medium">
+                    {new Date(agent.created_at).toLocaleDateString()}
+                  </span>
                 </div>
                 
                 <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Last Used:</span>
-                  <span className="font-medium">{agent.lastUsed}</span>
+                  <span className="text-muted-foreground">Last Updated:</span>
+                  <span className="font-medium">
+                    {new Date(agent.updated_at).toLocaleDateString()}
+                  </span>
                 </div>
               </div>
 
