@@ -14,17 +14,19 @@ serve(async (req) => {
     const url = new URL(req.url);
     const callId = url.searchParams.get('callId');
     const agentId = url.searchParams.get('agentId');
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
 
-    console.log('Generating TwiML for call:', { callId, agentId });
+    console.log('Generating TwiML for call:', { callId, agentId, supabaseUrl });
 
-    // Generate TwiML response for AI-powered conversation
+    // Generate TwiML response for AI-powered conversation with proper speech settings
     const twiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-    <Say voice="alice">Hello! This is an AI assistant calling from AI Caller. How can I help you today?</Say>
-    <Gather input="speech" action="${Deno.env.get('SUPABASE_URL')}/functions/v1/twilio-gather?callId=${callId}&agentId=${agentId}" speechTimeout="auto">
-        <Say voice="alice">Please speak after the tone.</Say>
+    <Say voice="alice">Hello! This is an A I assistant calling from A I Caller. How can I help you today?</Say>
+    <Gather input="speech" action="${supabaseUrl}/functions/v1/twilio-gather?callId=${callId}&agentId=${agentId}" speechTimeout="auto" language="en-US" hints="help, support, information">
+        <Say voice="alice">Please tell me how I can assist you.</Say>
     </Gather>
-    <Say voice="alice">I didn't receive any response. Goodbye!</Say>
+    <Say voice="alice">I did not receive any response. Thank you for your time. Goodbye!</Say>
+    <Hangup/>
 </Response>`;
 
     return new Response(twiml, {

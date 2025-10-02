@@ -30,8 +30,11 @@ serve(async (req) => {
     console.log(`Twilio action: ${action}`, { callId, contactPhone });
 
     if (action === 'initiate_call') {
-      // Create TwiML for the call
-      const twimlUrl = `${Deno.env.get('SUPABASE_URL')}/functions/v1/twilio-twiml?callId=${callId}&agentId=${agentId}`;
+      // Create TwiML URL for the call
+      const supabaseUrl = Deno.env.get('SUPABASE_URL');
+      const twimlUrl = `${supabaseUrl}/functions/v1/twilio-twiml?callId=${callId}&agentId=${agentId}`;
+      
+      console.log('Initiating call with:', { twimlUrl, to: contactPhone, from: TWILIO_PHONE_NUMBER });
       
       // Initiate call via Twilio API
       const basicAuth = btoa(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`);
@@ -47,8 +50,12 @@ serve(async (req) => {
             To: contactPhone,
             From: TWILIO_PHONE_NUMBER,
             Url: twimlUrl,
-            StatusCallback: `${Deno.env.get('SUPABASE_URL')}/functions/v1/webhook-handler`,
-            StatusCallbackEvent: 'initiated ringing answered completed',
+            StatusCallback: `${supabaseUrl}/functions/v1/webhook-handler`,
+            StatusCallbackEvent: 'initiated,ringing,answered,completed',
+            StatusCallbackMethod: 'POST',
+            Record: 'true',
+            RecordingStatusCallback: `${supabaseUrl}/functions/v1/webhook-handler`,
+            RecordingStatusCallbackMethod: 'POST'
           }),
         }
       );

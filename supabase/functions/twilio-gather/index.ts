@@ -15,11 +15,13 @@ serve(async (req) => {
     const url = new URL(req.url);
     const callId = url.searchParams.get('callId');
     const agentId = url.searchParams.get('agentId');
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
 
     const formData = await req.formData();
     const speechResult = formData.get('SpeechResult');
+    const confidence = formData.get('Confidence');
 
-    console.log('Speech input received:', { callId, speechResult });
+    console.log('Speech input received:', { callId, speechResult, confidence, agentId });
 
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
@@ -70,11 +72,11 @@ serve(async (req) => {
         });
     }
 
-    // Generate TwiML response
+    // Generate TwiML response with better speech handling
     const twiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-    <Say voice="alice">${aiText}</Say>
-    <Gather input="speech" action="${Deno.env.get('SUPABASE_URL')}/functions/v1/twilio-gather?callId=${callId}&agentId=${agentId}" speechTimeout="auto">
+    <Say voice="alice">${aiText.replace(/&/g, 'and').replace(/</g, '').replace(/>/g, '')}</Say>
+    <Gather input="speech" action="${supabaseUrl}/functions/v1/twilio-gather?callId=${callId}&agentId=${agentId}" speechTimeout="auto" language="en-US" hints="yes, no, help, information">
         <Say voice="alice">Is there anything else I can help you with?</Say>
     </Gather>
     <Say voice="alice">Thank you for calling. Goodbye!</Say>
@@ -90,9 +92,12 @@ serve(async (req) => {
 
   } catch (error) {
     console.error("Gather processing error:", error);
+    if (error instanceof Error) {
+      console.error("Error details:", error.message, error.stack);
+    }
     const errorTwiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-    <Say voice="alice">I'm sorry, there was an error processing your request. Goodbye.</Say>
+    <Say voice="alice">I apologize, there was an error processing your request. Please try again later. Goodbye.</Say>
     <Hangup/>
 </Response>`;
     
