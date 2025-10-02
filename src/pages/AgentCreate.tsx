@@ -14,12 +14,15 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { agentAPI } from "@/lib/api";
 import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
 
 const voices = [
-  { id: "sarah", name: "Sarah", gender: "Female", accent: "American", description: "Professional and warm" },
-  { id: "charlie", name: "Charlie", gender: "Male", accent: "British", description: "Confident and friendly" },
-  { id: "alice", name: "Alice", gender: "Female", accent: "Australian", description: "Energetic and clear" },
-  { id: "roger", name: "Roger", gender: "Male", accent: "American", description: "Authoritative and trustworthy" }
+  { id: "alloy", name: "Alloy", gender: "Neutral", accent: "American", description: "Balanced and versatile" },
+  { id: "echo", name: "Echo", gender: "Male", accent: "American", description: "Clear and professional" },
+  { id: "fable", name: "Fable", gender: "Male", accent: "British", description: "Warm and storytelling" },
+  { id: "onyx", name: "Onyx", gender: "Male", accent: "American", description: "Deep and authoritative" },
+  { id: "nova", name: "Nova", gender: "Female", accent: "American", description: "Energetic and friendly" },
+  { id: "shimmer", name: "Shimmer", gender: "Female", accent: "American", description: "Soft and welcoming" }
 ];
 
 export default function AgentCreate() {
@@ -27,6 +30,7 @@ export default function AgentCreate() {
   const { user } = useAuth();
   const [currentTab, setCurrentTab] = useState("basic");
   const [isSaving, setIsSaving] = useState(false);
+  const [playingVoice, setPlayingVoice] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     name: "",
     description: "",
@@ -95,6 +99,51 @@ export default function AgentCreate() {
 
   const handleTest = () => {
     toast.info("Test functionality coming soon");
+  };
+
+  const playVoiceSample = async (voiceId: string) => {
+    try {
+      setPlayingVoice(voiceId);
+      const voice = voices.find(v => v.id === voiceId);
+      const sampleText = `Hello! I'm ${voice?.name}. ${voice?.description}. I'm ready to help with your calls.`;
+
+      const { data, error } = await supabase.functions.invoke('text-to-speech', {
+        body: { 
+          text: sampleText,
+          voice: voiceId,
+          format: 'mp3'
+        }
+      });
+
+      if (error) throw error;
+
+      if (data?.audioContent) {
+        // Convert base64 to audio and play
+        const audioBlob = new Blob(
+          [Uint8Array.from(atob(data.audioContent), c => c.charCodeAt(0))],
+          { type: 'audio/mpeg' }
+        );
+        const audioUrl = URL.createObjectURL(audioBlob);
+        const audio = new Audio(audioUrl);
+        
+        audio.onended = () => {
+          setPlayingVoice(null);
+          URL.revokeObjectURL(audioUrl);
+        };
+        
+        audio.onerror = () => {
+          setPlayingVoice(null);
+          URL.revokeObjectURL(audioUrl);
+          toast.error("Failed to play audio");
+        };
+        
+        await audio.play();
+      }
+    } catch (error) {
+      console.error("Error playing voice sample:", error);
+      toast.error("Failed to play voice sample");
+      setPlayingVoice(null);
+    }
   };
 
   return (
@@ -214,8 +263,16 @@ export default function AgentCreate() {
                     >
                       <div className="flex justify-between items-start mb-2">
                         <h4 className="font-medium">{voice.name}</h4>
-                        <Button variant="ghost" size="sm">
-                          <Play className="w-3 h-3" />
+                        <Button 
+                          variant="ghost" 
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            playVoiceSample(voice.id);
+                          }}
+                          disabled={playingVoice === voice.id}
+                        >
+                          <Play className={`w-3 h-3 ${playingVoice === voice.id ? 'animate-pulse' : ''}`} />
                         </Button>
                       </div>
                       <p className="text-sm text-muted-foreground mb-1">{voice.gender} • {voice.accent}</p>
