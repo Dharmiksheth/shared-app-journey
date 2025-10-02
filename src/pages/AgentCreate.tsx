@@ -14,7 +14,6 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { agentAPI } from "@/lib/api";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
 
 const voices = [
   { id: "alloy", name: "Alloy", gender: "Neutral", accent: "American", description: "Balanced and versatile" },
@@ -107,38 +106,33 @@ export default function AgentCreate() {
       const voice = voices.find(v => v.id === voiceId);
       const sampleText = `Hello! I'm ${voice?.name}. ${voice?.description}. I'm ready to help with your calls.`;
 
-      const { data, error } = await supabase.functions.invoke('text-to-speech', {
-        body: { 
-          text: sampleText,
-          voice: voiceId,
-          format: 'mp3'
-        }
-      });
+      // Use browser's free Web Speech API
+      const utterance = new SpeechSynthesisUtterance(sampleText);
+      
+      // Map voice IDs to speech characteristics
+      const voiceSettings: Record<string, { pitch: number; rate: number }> = {
+        alloy: { pitch: 1.0, rate: 1.0 },
+        echo: { pitch: 0.9, rate: 1.0 },
+        fable: { pitch: 1.1, rate: 0.95 },
+        onyx: { pitch: 0.8, rate: 0.95 },
+        nova: { pitch: 1.2, rate: 1.05 },
+        shimmer: { pitch: 1.3, rate: 1.0 }
+      };
 
-      if (error) throw error;
+      const settings = voiceSettings[voiceId] || { pitch: 1.0, rate: 1.0 };
+      utterance.pitch = settings.pitch;
+      utterance.rate = settings.rate;
 
-      if (data?.audioContent) {
-        // Convert base64 to audio and play
-        const audioBlob = new Blob(
-          [Uint8Array.from(atob(data.audioContent), c => c.charCodeAt(0))],
-          { type: 'audio/mpeg' }
-        );
-        const audioUrl = URL.createObjectURL(audioBlob);
-        const audio = new Audio(audioUrl);
-        
-        audio.onended = () => {
-          setPlayingVoice(null);
-          URL.revokeObjectURL(audioUrl);
-        };
-        
-        audio.onerror = () => {
-          setPlayingVoice(null);
-          URL.revokeObjectURL(audioUrl);
-          toast.error("Failed to play audio");
-        };
-        
-        await audio.play();
-      }
+      utterance.onend = () => {
+        setPlayingVoice(null);
+      };
+
+      utterance.onerror = () => {
+        setPlayingVoice(null);
+        toast.error("Failed to play voice sample");
+      };
+
+      window.speechSynthesis.speak(utterance);
     } catch (error) {
       console.error("Error playing voice sample:", error);
       toast.error("Failed to play voice sample");
