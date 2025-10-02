@@ -3,7 +3,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Phone, Loader2 } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Phone, Loader2, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -95,13 +96,22 @@ export function TestCallDialog({ open, onOpenChange, agentId, agentName }: TestC
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-[500px]">
         <DialogHeader>
           <DialogTitle>Test Call with {agentName}</DialogTitle>
           <DialogDescription>
             Enter a phone number to receive a test call from this AI agent. Make sure to include the country code (e.g., +1 for US).
           </DialogDescription>
         </DialogHeader>
+
+        <Alert className="border-amber-200 bg-amber-50 dark:bg-amber-950 dark:border-amber-800">
+          <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-500" />
+          <AlertTitle className="text-amber-900 dark:text-amber-100">Twilio Trial Account</AlertTitle>
+          <AlertDescription className="text-amber-800 dark:text-amber-200">
+            Recipients will hear: "You have a call from a Twilio trial account. Press any key to accept." 
+            This is normal for trial accounts and will be removed when you upgrade to a paid Twilio account.
+          </AlertDescription>
+        </Alert>
 
         <div className="space-y-4 py-4">
           <div className="space-y-2">
