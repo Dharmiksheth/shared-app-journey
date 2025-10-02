@@ -25,25 +25,29 @@ serve(async (req) => {
 
     const formData = await req.formData();
     const speechResult = formData.get('SpeechResult');
+    const digits = formData.get('Digits');
     const confidence = formData.get('Confidence');
 
-    console.log('Speech input received:', { callId, speechResult, confidence, agentId });
+    console.log('Speech/DTMF input received:', { callId, speechResult, digits, confidence, agentId });
 
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     );
 
-    // Save transcript
-    if (speechResult && callId) {
-      await supabase
-        .from('call_transcripts')
-        .insert({
-          call_id: callId,
-          speaker: 'user',
-          content: speechResult as string,
-          timestamp_offset: 0
-        });
+    // Save transcript (speech or DTMF)
+    if (callId) {
+      const contentStr = (speechResult as string) || (digits ? `DTMF: ${digits}` : '');
+      if (contentStr) {
+        await supabase
+          .from('call_transcripts')
+          .insert({
+            call_id: callId,
+            speaker: 'user',
+            content: contentStr,
+            timestamp_offset: 0
+          });
+      }
     }
 
     // Get agent configuration for better responses
@@ -57,16 +61,18 @@ serve(async (req) => {
 
     // Get AI response using Lovable AI
     const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
-    
     if (!LOVABLE_API_KEY) {
       throw new Error('LOVABLE_API_KEY not configured');
     }
 
+    // Build system prompt and user input
     const systemPrompt = agent 
       ? `You are a helpful AI phone assistant. ${agent.knowledge_base ? 'Context: ' + agent.knowledge_base : ''}`
       : "You are a helpful AI assistant for phone calls. Keep responses brief and natural.";
 
-    console.log('Calling AI with prompt length:', systemPrompt.length);
+    const userInput = (speechResult as string) || (digits ? `The user pressed ${digits}` : 'Hello');
+
+    console.log('Calling AI with prompt length:', systemPrompt.length, 'userInput:', userInput);
 
     const aiResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
@@ -78,7 +84,7 @@ serve(async (req) => {
         model: "google/gemini-2.5-flash",
         messages: [
           { role: "system", content: systemPrompt },
-          { role: "user", content: speechResult || "Hello" }
+          { role: "user", content: userInput }
         ],
       }),
     });
@@ -116,7 +122,7 @@ serve(async (req) => {
     const twiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
     <Say voice="alice">${cleanText}</Say>
-    <Gather input="speech" method="POST" action="${actionUrlEscaped}" speechTimeout="auto" language="en-US" hints="yes, no, help, information">
+    <Gather input="speech dtmf" method="POST" action="${actionUrlEscaped}" speechTimeout="auto" timeout="6" actionOnEmptyResult="true" language="en-US" hints="yes, no, help, information">
         <Say voice="alice">Is there anything else I can help you with?</Say>
     </Gather>
     <Say voice="alice">Thank you for calling. Goodbye!</Say>
