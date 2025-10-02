@@ -28,13 +28,14 @@ serve(async (req) => {
 
     // Generate TwiML response for AI-powered conversation with proper speech settings
     const gatherUrl = `${supabaseUrl}/functions/v1/twilio-gather?callId=${callId}&agentId=${agentId}`;
+    const gatherUrlEscaped = gatherUrl.replace(/&/g, '&amp;');
     
     console.log('Gather URL:', gatherUrl);
     
     const twiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
     <Say voice="alice">Hello! This is an A I assistant calling from A I Caller. How can I help you today?</Say>
-    <Gather input="speech" action="${gatherUrl}" speechTimeout="auto" language="en-US" hints="help, support, information">
+    <Gather input="speech" method="POST" action="${gatherUrlEscaped}" speechTimeout="auto" language="en-US" hints="help, support, information">
         <Say voice="alice">Please tell me how I can assist you.</Say>
     </Gather>
     <Say voice="alice">I did not receive any response. Thank you for your time. Goodbye!</Say>

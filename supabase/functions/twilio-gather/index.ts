@@ -111,10 +111,12 @@ serve(async (req) => {
 
     // Generate TwiML response with better speech handling
     const cleanText = aiText.replace(/&/g, 'and').replace(/</g, '').replace(/>/g, '').replace(/"/g, '');
+    const actionUrl = `${supabaseUrl}/functions/v1/twilio-gather?callId=${callId}&agentId=${agentId}`;
+    const actionUrlEscaped = actionUrl.replace(/&/g, '&amp;');
     const twiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
     <Say voice="alice">${cleanText}</Say>
-    <Gather input="speech" action="${supabaseUrl}/functions/v1/twilio-gather?callId=${callId}&agentId=${agentId}" speechTimeout="auto" language="en-US" hints="yes, no, help, information">
+    <Gather input="speech" method="POST" action="${actionUrlEscaped}" speechTimeout="auto" language="en-US" hints="yes, no, help, information">
         <Say voice="alice">Is there anything else I can help you with?</Say>
     </Gather>
     <Say voice="alice">Thank you for calling. Goodbye!</Say>
