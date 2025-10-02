@@ -435,3 +435,14 @@ export const subscribeToTable = (
 
   return () => supabase.removeChannel(channel);
 };
+
+// Bundled API service for convenience
+export const apiService = {
+  agents: agentAPI,
+  campaigns: campaignAPI,
+  contacts: contactAPI,
+  calls: callAPI,
+  analytics: analyticsAPI,
+  profiles: profileAPI,
+  subscribeToTable
+};
