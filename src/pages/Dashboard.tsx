@@ -1,9 +1,14 @@
+import { useEffect, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from 'recharts';
 import { TrendingUp, TrendingDown, Phone, Users, Clock, Target, Play, UserPlus, FileText } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
+import { apiService } from "@/lib/api";
+import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 
 const callVolumeData = [
   { time: '9:00', calls: 12 },
@@ -35,6 +40,37 @@ const upcomingCalls = [
 ];
 
 export default function Dashboard() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const [metrics, setMetrics] = useState<any>(null);
+  const [activeCalls, setActiveCalls] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    if (user) {
+      loadDashboardData();
+    }
+  }, [user]);
+
+  const loadDashboardData = async () => {
+    try {
+      const [metricsData, callsData] = await Promise.all([
+        apiService.analytics.getDashboardMetrics(),
+        apiService.calls.getAll()
+      ]);
+      
+      setMetrics(metricsData);
+      setActiveCalls(callsData.filter((call: any) => 
+        call.status === 'in-progress' || call.status === 'monitoring'
+      ).slice(0, 5));
+    } catch (error) {
+      console.error("Error loading dashboard data:", error);
+      toast.error("Failed to load dashboard data");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   return (
     <div className="p-6 space-y-6">
       {/* Header */}
@@ -51,10 +87,10 @@ export default function Dashboard() {
             <Phone className="h-4 w-4 text-success" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">12</div>
+            <div className="text-2xl font-bold">{isLoading ? "..." : metrics?.activeCallsCount || 0}</div>
             <div className="flex items-center text-xs text-muted-foreground">
-              <TrendingUp className="h-3 w-3 text-success mr-1" />
-              +2 from yesterday
+              <Phone className="h-3 w-3 mr-1" />
+              Currently active
             </div>
           </CardContent>
         </Card>
@@ -65,10 +101,10 @@ export default function Dashboard() {
             <Target className="h-4 w-4 text-primary" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">247</div>
+            <div className="text-2xl font-bold">{isLoading ? "..." : metrics?.dailyVolume || 0}</div>
             <div className="flex items-center text-xs text-muted-foreground">
-              <TrendingUp className="h-3 w-3 text-success mr-1" />
-              +15% from yesterday
+              <Target className="h-3 w-3 mr-1" />
+              Calls today
             </div>
           </CardContent>
         </Card>
@@ -79,10 +115,10 @@ export default function Dashboard() {
             <Users className="h-4 w-4 text-accent" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">68%</div>
+            <div className="text-2xl font-bold">{isLoading ? "..." : `${metrics?.successRate || 0}%`}</div>
             <div className="flex items-center text-xs text-muted-foreground">
-              <TrendingUp className="h-3 w-3 text-success mr-1" />
-              +3% this week
+              <Users className="h-3 w-3 mr-1" />
+              Success rate
             </div>
           </CardContent>
         </Card>
@@ -93,10 +129,10 @@ export default function Dashboard() {
             <Clock className="h-4 w-4 text-warning" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">24%</div>
+            <div className="text-2xl font-bold">{isLoading ? "..." : metrics?.totalCalls || 0}</div>
             <div className="flex items-center text-xs text-muted-foreground">
-              <TrendingDown className="h-3 w-3 text-destructive mr-1" />
-              -1% this week
+              <Clock className="h-3 w-3 mr-1" />
+              Total calls
             </div>
           </CardContent>
         </Card>
@@ -150,20 +186,25 @@ export default function Dashboard() {
             <CardDescription>Currently ongoing conversations</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            {activeCallsData.map((call) => (
-              <div key={call.id} className="flex items-center justify-between p-3 border border-border rounded-lg">
-                <div className="flex-1">
-                  <div className="font-medium text-foreground">{call.contact}</div>
-                  <div className="text-sm text-muted-foreground">{call.agent} • {call.campaign}</div>
+            {isLoading ? (
+              <div className="text-center py-4 text-muted-foreground">Loading...</div>
+            ) : activeCalls.length === 0 ? (
+              <div className="text-center py-4 text-muted-foreground">No active calls</div>
+            ) : (
+              activeCalls.map((call: any) => (
+                <div key={call.id} className="flex items-center justify-between p-3 border border-border rounded-lg hover:bg-accent/5 cursor-pointer" onClick={() => navigate('/monitoring')}>
+                  <div className="flex-1">
+                    <div className="font-medium text-foreground">Call {call.id.slice(0, 8)}</div>
+                    <div className="text-sm text-muted-foreground">Status: {call.status}</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant={call.status === 'in-progress' ? 'default' : 'secondary'}>
+                      {call.status}
+                    </Badge>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Badge variant={call.status === 'active' ? 'default' : 'secondary'}>
-                    {call.status}
-                  </Badge>
-                  <span className="text-sm font-mono">{call.duration}</span>
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </CardContent>
         </Card>
         
@@ -173,17 +214,17 @@ export default function Dashboard() {
             <CardDescription>Frequently used operations</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            <Button className="w-full justify-start" size="lg">
+            <Button className="w-full justify-start" size="lg" onClick={() => navigate('/campaigns/create')}>
               <Play className="mr-2 h-4 w-4" />
               Start New Campaign
             </Button>
-            <Button variant="outline" className="w-full justify-start" size="lg">
+            <Button variant="outline" className="w-full justify-start" size="lg" onClick={() => navigate('/agents/create')}>
               <UserPlus className="mr-2 h-4 w-4" />
               Create AI Agent
             </Button>
-            <Button variant="outline" className="w-full justify-start" size="lg">
+            <Button variant="outline" className="w-full justify-start" size="lg" onClick={() => navigate('/analytics')}>
               <FileText className="mr-2 h-4 w-4" />
-              Generate Report
+              View Analytics
             </Button>
           </CardContent>
         </Card>

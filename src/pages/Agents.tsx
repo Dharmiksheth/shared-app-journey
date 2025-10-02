@@ -7,13 +7,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Progress } from "@/components/ui/progress";
-import { Bot, Plus, Search, Filter, MoreVertical, Play, Edit, Trash2, Settings } from "lucide-react";
+import { Bot, Plus, Search, Filter, MoreVertical, Play, Edit, Trash2, Settings, Phone } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { agentAPI } from "@/lib/api";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AIConversationPanel } from "@/components/integrations/AIConversationPanel";
+import { TestCallDialog } from "@/components/TestCallDialog";
 
 export default function Agents() {
   const navigate = useNavigate();
@@ -24,6 +25,8 @@ export default function Agents() {
   const [isLoading, setIsLoading] = useState(true);
   const [isTestOpen, setIsTestOpen] = useState(false);
   const [testingAgent, setTestingAgent] = useState<any | null>(null);
+  const [isTestCallOpen, setIsTestCallOpen] = useState(false);
+  const [testCallAgent, setTestCallAgent] = useState<any | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -60,6 +63,11 @@ export default function Agents() {
   const openTest = (agent: any) => {
     setTestingAgent({ ...agent, testCallId: (crypto?.randomUUID ? crypto.randomUUID() : `${agent.id}-test`) });
     setIsTestOpen(true);
+  };
+
+  const openTestCall = (agent: any) => {
+    setTestCallAgent(agent);
+    setIsTestCallOpen(true);
   };
 
   const filteredAgents = agents.filter(agent => {
@@ -157,7 +165,11 @@ export default function Agents() {
                     </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => openTest(agent)}>
                       <Play className="w-4 h-4 mr-2" />
-                      Test Agent
+                      Test Chat
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => openTestCall(agent)}>
+                      <Phone className="w-4 h-4 mr-2" />
+                      Test Real Call
                     </DropdownMenuItem>
                     <DropdownMenuItem>
                       <Settings className="w-4 h-4 mr-2" />
@@ -213,7 +225,11 @@ export default function Agents() {
               <div className="flex gap-2 pt-2">
                 <Button variant="outline" size="sm" className="flex-1" onClick={() => openTest(agent)}>
                   <Play className="w-4 h-4 mr-1" />
-                  Test
+                  Test Chat
+                </Button>
+                <Button variant="outline" size="sm" className="flex-1" onClick={() => openTestCall(agent)}>
+                  <Phone className="w-4 h-4 mr-1" />
+                  Real Call
                 </Button>
                 <Button variant="outline" size="sm" className="flex-1" onClick={() => navigate(`/agents/${agent.id}/edit`)}>
                   <Edit className="w-4 h-4 mr-1" />
@@ -260,6 +276,16 @@ export default function Agents() {
           )}
         </DialogContent>
       </Dialog>
+
+      {/* Test Real Call Dialog */}
+      {testCallAgent && (
+        <TestCallDialog
+          open={isTestCallOpen}
+          onOpenChange={setIsTestCallOpen}
+          agentId={testCallAgent.id}
+          agentName={testCallAgent.name}
+        />
+      )}
     </div>
   );
 }

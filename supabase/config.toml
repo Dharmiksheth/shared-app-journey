@@ -42,3 +42,12 @@ verify_jwt = true
 
 [functions.speech-to-text]
 verify_jwt = true
+
+[functions.twilio-call]
+verify_jwt = true
+
+[functions.twilio-twiml]
+verify_jwt = false
+
+[functions.twilio-gather]
+verify_jwt = false
