@@ -12,6 +12,8 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { agentAPI } from "@/lib/api";
 import { toast } from "sonner";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { AIConversationPanel } from "@/components/integrations/AIConversationPanel";
 
 export default function Agents() {
   const navigate = useNavigate();
@@ -20,6 +22,8 @@ export default function Agents() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [agents, setAgents] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isTestOpen, setIsTestOpen] = useState(false);
+  const [testingAgent, setTestingAgent] = useState<any | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -51,6 +55,11 @@ export default function Agents() {
       console.error("Error deleting agent:", error);
       toast.error("Failed to delete agent");
     }
+  };
+
+  const openTest = (agent: any) => {
+    setTestingAgent({ ...agent, testCallId: (crypto?.randomUUID ? crypto.randomUUID() : `${agent.id}-test`) });
+    setIsTestOpen(true);
   };
 
   const filteredAgents = agents.filter(agent => {
@@ -146,7 +155,7 @@ export default function Agents() {
                       <Edit className="w-4 h-4 mr-2" />
                       Edit Agent
                     </DropdownMenuItem>
-                    <DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => openTest(agent)}>
                       <Play className="w-4 h-4 mr-2" />
                       Test Agent
                     </DropdownMenuItem>
@@ -202,7 +211,7 @@ export default function Agents() {
 
               {/* Action Buttons */}
               <div className="flex gap-2 pt-2">
-                <Button variant="outline" size="sm" className="flex-1">
+                <Button variant="outline" size="sm" className="flex-1" onClick={() => openTest(agent)}>
                   <Play className="w-4 h-4 mr-1" />
                   Test
                 </Button>
@@ -234,6 +243,23 @@ export default function Agents() {
           )}
         </div>
       )}
+
+      {/* Test Agent Dialog */}
+      <Dialog open={isTestOpen} onOpenChange={setIsTestOpen}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>
+              {`Test Agent${testingAgent ? `: ${testingAgent.name}` : ""}`}
+            </DialogTitle>
+            <DialogDescription>
+              Chat with the agent to validate responses.
+            </DialogDescription>
+          </DialogHeader>
+          {testingAgent && (
+            <AIConversationPanel callId={testingAgent.testCallId} agentId={testingAgent.id} />
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
