@@ -6,6 +6,10 @@ const corsHeaders = {
 };
 
 serve(async (req) => {
+  console.log('=== TwiML Request ===');
+  console.log('Method:', req.method);
+  console.log('URL:', req.url);
+  
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -18,16 +22,27 @@ serve(async (req) => {
 
     console.log('Generating TwiML for call:', { callId, agentId, supabaseUrl });
 
+    if (!supabaseUrl) {
+      throw new Error('SUPABASE_URL not configured');
+    }
+
     // Generate TwiML response for AI-powered conversation with proper speech settings
+    const gatherUrl = `${supabaseUrl}/functions/v1/twilio-gather?callId=${callId}&agentId=${agentId}`;
+    
+    console.log('Gather URL:', gatherUrl);
+    
     const twiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
     <Say voice="alice">Hello! This is an A I assistant calling from A I Caller. How can I help you today?</Say>
-    <Gather input="speech" action="${supabaseUrl}/functions/v1/twilio-gather?callId=${callId}&agentId=${agentId}" speechTimeout="auto" language="en-US" hints="help, support, information">
+    <Gather input="speech" action="${gatherUrl}" speechTimeout="auto" language="en-US" hints="help, support, information">
         <Say voice="alice">Please tell me how I can assist you.</Say>
     </Gather>
     <Say voice="alice">I did not receive any response. Thank you for your time. Goodbye!</Say>
     <Hangup/>
 </Response>`;
+
+
+    console.log('TwiML generated successfully');
 
     return new Response(twiml, {
       headers: { 
@@ -37,7 +52,8 @@ serve(async (req) => {
     });
 
   } catch (error) {
-    console.error("TwiML generation error:", error);
+    console.error("=== TwiML generation error ===");
+    console.error("Error:", error);
     return new Response(JSON.stringify({ error: error instanceof Error ? error.message : "Unknown error" }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
