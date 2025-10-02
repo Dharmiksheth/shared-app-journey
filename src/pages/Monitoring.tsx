@@ -11,7 +11,7 @@ import { useRealtimeCall } from '@/hooks/useRealtimeCall';
 import { AIConversationPanel } from '@/components/integrations/AIConversationPanel';
 import { LiveTranscriptPanel } from '@/components/integrations/LiveTranscriptPanel';
 import { CallControlPanel } from '@/components/integrations/CallControlPanel';
-import { apiService } from '@/lib/api';
+import { callAPI } from '@/lib/api';
 
 export default function Monitoring() {
   const { user } = useAuth();
@@ -37,7 +37,7 @@ export default function Monitoring() {
       if (!user) return;
       try {
         setIsLoading(true);
-        const calls = await apiService.calls.getAll();
+        const calls = await callAPI.getAll();
         const activeCallsFiltered = calls.filter(call => 
           ['in-progress', 'monitoring', 'connecting'].includes(call.status || '')
         );
