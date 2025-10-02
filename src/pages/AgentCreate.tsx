@@ -103,25 +103,59 @@ export default function AgentCreate() {
   const playVoiceSample = async (voiceId: string) => {
     try {
       setPlayingVoice(voiceId);
-      const voice = voices.find(v => v.id === voiceId);
-      const sampleText = `Hello! I'm ${voice?.name}. ${voice?.description}. I'm ready to help with your calls.`;
+      const voiceInfo = voices.find(v => v.id === voiceId);
+      const sampleText = `Hello! I'm ${voiceInfo?.name}. ${voiceInfo?.description}. I'm ready to help with your calls.`;
 
+      // Get available system voices
+      const availableVoices = window.speechSynthesis.getVoices();
+      
       // Use browser's free Web Speech API
       const utterance = new SpeechSynthesisUtterance(sampleText);
       
-      // Map voice IDs to speech characteristics
-      const voiceSettings: Record<string, { pitch: number; rate: number }> = {
-        alloy: { pitch: 1.0, rate: 1.0 },
-        echo: { pitch: 0.9, rate: 1.0 },
-        fable: { pitch: 1.1, rate: 0.95 },
-        onyx: { pitch: 0.8, rate: 0.95 },
-        nova: { pitch: 1.2, rate: 1.05 },
-        shimmer: { pitch: 1.3, rate: 1.0 }
+      // Select the best quality voice based on gender and try to find neural/enhanced voices
+      let selectedVoice = null;
+      const gender = voiceInfo?.gender.toLowerCase() || 'neutral';
+      
+      // Priority: Google voices > Microsoft voices > Apple voices > Others
+      const voicePriority = ['Google', 'Microsoft', 'Apple', 'enhanced', 'premium', 'neural'];
+      
+      if (gender === 'male') {
+        selectedVoice = availableVoices.find(v => 
+          voicePriority.some(p => v.name.includes(p)) && 
+          (v.name.toLowerCase().includes('male') || v.name.toLowerCase().includes('david') || v.name.toLowerCase().includes('mark'))
+        );
+      } else if (gender === 'female') {
+        selectedVoice = availableVoices.find(v => 
+          voicePriority.some(p => v.name.includes(p)) && 
+          (v.name.toLowerCase().includes('female') || v.name.toLowerCase().includes('zira') || v.name.toLowerCase().includes('samantha'))
+        );
+      }
+      
+      // Fallback to any high-quality voice
+      if (!selectedVoice) {
+        selectedVoice = availableVoices.find(v => 
+          voicePriority.some(p => v.name.includes(p))
+        ) || availableVoices[0];
+      }
+      
+      if (selectedVoice) {
+        utterance.voice = selectedVoice;
+      }
+      
+      // Map voice IDs to natural speech characteristics
+      const voiceSettings: Record<string, { pitch: number; rate: number; volume: number }> = {
+        alloy: { pitch: 1.0, rate: 0.95, volume: 0.9 },
+        echo: { pitch: 0.85, rate: 0.92, volume: 0.95 },
+        fable: { pitch: 1.05, rate: 0.88, volume: 0.9 },
+        onyx: { pitch: 0.75, rate: 0.9, volume: 1.0 },
+        nova: { pitch: 1.15, rate: 0.98, volume: 0.9 },
+        shimmer: { pitch: 1.25, rate: 0.95, volume: 0.85 }
       };
 
-      const settings = voiceSettings[voiceId] || { pitch: 1.0, rate: 1.0 };
+      const settings = voiceSettings[voiceId] || { pitch: 1.0, rate: 0.95, volume: 0.9 };
       utterance.pitch = settings.pitch;
       utterance.rate = settings.rate;
+      utterance.volume = settings.volume;
 
       utterance.onend = () => {
         setPlayingVoice(null);
