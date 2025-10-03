@@ -53,11 +53,20 @@ serve(async (req) => {
     // Get agent configuration for better responses
     const { data: agent } = await supabase
       .from('agents')
-      .select('knowledge_base, personality_settings')
+      .select('knowledge_base, personality_settings, name')
       .eq('id', agentId)
       .single();
 
     console.log('Agent data retrieved:', { hasAgent: !!agent, agentId });
+
+    // Get conversation history for context
+    const { data: transcripts } = await supabase
+      .from('call_transcripts')
+      .select('speaker, content')
+      .eq('call_id', callId)
+      .order('created_at', { ascending: true });
+
+    console.log('Conversation history retrieved:', { messageCount: transcripts?.length || 0 });
 
     // Get AI response using Lovable AI
     const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
@@ -65,14 +74,43 @@ serve(async (req) => {
       throw new Error('LOVABLE_API_KEY not configured');
     }
 
-    // Build system prompt and user input
-    const systemPrompt = agent 
-      ? `You are a helpful AI phone assistant. ${agent.knowledge_base ? 'Context: ' + agent.knowledge_base : ''}`
-      : "You are a helpful AI assistant for phone calls. Keep responses brief and natural.";
+    // Build enhanced system prompt with clear instructions
+    const knowledgeBase = agent?.knowledge_base || '';
+    const systemPrompt = `You are ${agent?.name || 'an AI assistant'} conducting a phone call.
+
+IMPORTANT INSTRUCTIONS:
+1. Listen carefully to what the caller says and respond directly to their questions
+2. Use the knowledge base below to provide accurate, helpful answers
+3. Keep responses brief and conversational (2-3 sentences maximum)
+4. If you don't know something, say so honestly
+5. Speak naturally as if having a real phone conversation
+
+KNOWLEDGE BASE:
+${knowledgeBase || 'You are a general AI assistant helping with phone inquiries.'}
+
+Your goal is to understand the caller's needs and provide helpful, accurate information based on the knowledge base above.`;
 
     const userInput = (speechResult as string) || (digits ? `The user pressed ${digits}` : 'Hello');
 
-    console.log('Calling AI with prompt length:', systemPrompt.length, 'userInput:', userInput);
+    // Build conversation history for context
+    const conversationMessages = [
+      { role: "system", content: systemPrompt }
+    ];
+
+    // Add previous conversation context
+    if (transcripts && transcripts.length > 0) {
+      transcripts.forEach(t => {
+        conversationMessages.push({
+          role: t.speaker === 'agent' ? 'assistant' : 'user',
+          content: t.content
+        });
+      });
+    }
+
+    // Add current user input
+    conversationMessages.push({ role: "user", content: userInput });
+
+    console.log('Calling AI with conversation history:', { messageCount: conversationMessages.length, userInput });
 
     const aiResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
@@ -82,10 +120,7 @@ serve(async (req) => {
       },
       body: JSON.stringify({
         model: "google/gemini-2.5-flash",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userInput }
-        ],
+        messages: conversationMessages,
       }),
     });
 
