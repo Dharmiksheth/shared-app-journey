@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -33,78 +33,128 @@ import {
   UserPlus,
   FileText
 } from "lucide-react";
-
-const mockContacts = [
-  {
-    id: "1",
-    name: "John Smith",
-    email: "john.smith@techcorp.com",
-    phone: "+1 (555) 123-4567",
-    company: "TechCorp Inc",
-    position: "VP Sales",
-    location: "New York, NY",
-    status: "qualified",
-    source: "website",
-    tags: ["enterprise", "hot-lead"],
-    lastContact: "2024-01-15",
-    callsCount: 3,
-    notes: "Very interested in enterprise solution"
-  },
-  {
-    id: "2", 
-    name: "Sarah Johnson",
-    email: "sarah.j@innovate.co",
-    phone: "+1 (555) 234-5678",
-    company: "Innovate Co",
-    position: "Marketing Director",
-    location: "San Francisco, CA",
-    status: "contacted",
-    source: "referral",
-    tags: ["mid-market"],
-    lastContact: "2024-01-14",
-    callsCount: 1,
-    notes: "Scheduled demo for next week"
-  },
-  {
-    id: "3",
-    name: "Mike Chen",
-    email: "mike@startupx.io",
-    phone: "+1 (555) 345-6789", 
-    company: "StartupX",
-    position: "CEO",
-    location: "Austin, TX",
-    status: "new",
-    source: "linkedin",
-    tags: ["startup", "founder"],
-    lastContact: "2024-01-13",
-    callsCount: 0,
-    notes: "Initial outreach"
-  }
-];
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { toast } from "sonner";
 
 const statusColors = {
-  new: "bg-blue-500/10 text-blue-500",
-  contacted: "bg-yellow-500/10 text-yellow-500", 
-  qualified: "bg-green-500/10 text-green-500",
-  unqualified: "bg-red-500/10 text-red-500"
+  active: "bg-green-500/10 text-green-500",
+  inactive: "bg-gray-500/10 text-gray-500",
+  blocked: "bg-red-500/10 text-red-500"
 };
 
 export default function Contacts() {
+  const { user } = useAuth();
+  const [contacts, setContacts] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [sourceFilter, setSourceFilter] = useState("all");
   const [selectedContacts, setSelectedContacts] = useState<string[]>([]);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isAddContactOpen, setIsAddContactOpen] = useState(false);
   const [selectedContact, setSelectedContact] = useState<any>(null);
+  const [newContact, setNewContact] = useState({
+    first_name: "",
+    last_name: "",
+    email: "",
+    phone: "",
+    company: "",
+    title: "",
+    tags: "",
+    segment: ""
+  });
 
-  const filteredContacts = mockContacts.filter(contact => {
-    const matchesSearch = contact.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         contact.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         contact.company.toLowerCase().includes(searchTerm.toLowerCase());
+  useEffect(() => {
+    if (user) {
+      loadContacts();
+    }
+  }, [user]);
+
+  const loadContacts = async () => {
+    try {
+      setIsLoading(true);
+      const { data, error } = await supabase
+        .from('contacts')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      setContacts(data || []);
+    } catch (error) {
+      console.error('Error loading contacts:', error);
+      toast.error('Failed to load contacts');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleAddContact = async () => {
+    try {
+      const { error } = await supabase
+        .from('contacts')
+        .insert([{
+          ...newContact,
+          user_id: user?.id,
+          tags: newContact.tags ? newContact.tags.split(',').map(t => t.trim()) : []
+        }]);
+
+      if (error) throw error;
+      
+      toast.success('Contact added successfully');
+      setIsAddContactOpen(false);
+      setNewContact({
+        first_name: "",
+        last_name: "",
+        email: "",
+        phone: "",
+        company: "",
+        title: "",
+        tags: "",
+        segment: ""
+      });
+      loadContacts();
+    } catch (error) {
+      console.error('Error adding contact:', error);
+      toast.error('Failed to add contact');
+    }
+  };
+
+  const handleDeleteContact = async (contactId: string) => {
+    try {
+      const { error } = await supabase
+        .from('contacts')
+        .delete()
+        .eq('id', contactId);
+
+      if (error) throw error;
+      
+      toast.success('Contact deleted successfully');
+      loadContacts();
+    } catch (error) {
+      console.error('Error deleting contact:', error);
+      toast.error('Failed to delete contact');
+    }
+  };
+
+  const filteredContacts = contacts.filter(contact => {
+    const fullName = `${contact.first_name} ${contact.last_name}`.toLowerCase();
+    const matchesSearch = fullName.includes(searchTerm.toLowerCase()) ||
+                         (contact.email || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+                         (contact.company || '').toLowerCase().includes(searchTerm.toLowerCase());
     const matchesStatus = statusFilter === "all" || contact.status === statusFilter;
-    const matchesSource = sourceFilter === "all" || contact.source === sourceFilter;
-    return matchesSearch && matchesStatus && matchesSource;
+    return matchesSearch && matchesStatus;
+  });
+
+  if (isLoading) {
+    return (
+      <div className="p-6">
+        <div className="text-center py-8">Loading contacts...</div>
+      </div>
+    );
+  }
+
+  const filteredContactsForDisplay = filteredContacts.filter(contact => {
+    return true;
   });
 
   const toggleContactSelection = (contactId: string) => {
@@ -117,9 +167,9 @@ export default function Contacts() {
 
   const toggleAllContacts = () => {
     setSelectedContacts(prev => 
-      prev.length === filteredContacts.length 
+      prev.length === filteredContactsForDisplay.length 
         ? []
-        : filteredContacts.map(c => c.id)
+        : filteredContactsForDisplay.map(c => c.id)
     );
   };
 
@@ -170,18 +220,6 @@ export default function Contacts() {
             <SelectItem value="unqualified">Unqualified</SelectItem>
           </SelectContent>
         </Select>
-        <Select value={sourceFilter} onValueChange={setSourceFilter}>
-          <SelectTrigger className="w-40">
-            <SelectValue placeholder="Source" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Sources</SelectItem>
-            <SelectItem value="website">Website</SelectItem>
-            <SelectItem value="referral">Referral</SelectItem>
-            <SelectItem value="linkedin">LinkedIn</SelectItem>
-            <SelectItem value="cold-email">Cold Email</SelectItem>
-          </SelectContent>
-        </Select>
       </div>
 
       {/* Bulk Actions */}
@@ -219,7 +257,7 @@ export default function Contacts() {
               <TableRow>
                 <TableHead className="w-12">
                   <Checkbox 
-                    checked={selectedContacts.length === filteredContacts.length && filteredContacts.length > 0}
+                    checked={selectedContacts.length === filteredContactsForDisplay.length && filteredContactsForDisplay.length > 0}
                     onCheckedChange={toggleAllContacts}
                   />
                 </TableHead>
@@ -227,14 +265,19 @@ export default function Contacts() {
                 <TableHead>Company</TableHead>
                 <TableHead>Contact</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Source</TableHead>
-                <TableHead>Last Contact</TableHead>
-                <TableHead>Calls</TableHead>
+                <TableHead>Created</TableHead>
                 <TableHead className="w-12"></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredContacts.map((contact) => (
+              {filteredContactsForDisplay.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                    No contacts found
+                  </TableCell>
+                </TableRow>
+              ) : (
+                filteredContactsForDisplay.map((contact) => (
                 <TableRow key={contact.id} className="cursor-pointer hover:bg-muted/50">
                   <TableCell>
                     <Checkbox 
@@ -244,12 +287,12 @@ export default function Contacts() {
                   </TableCell>
                   <TableCell>
                     <div className="space-y-1">
-                      <div className="font-medium">{contact.name}</div>
-                      <div className="text-sm text-muted-foreground">{contact.position}</div>
-                      {contact.tags.length > 0 && (
+                      <div className="font-medium">{contact.first_name} {contact.last_name}</div>
+                      <div className="text-sm text-muted-foreground">{contact.title || '-'}</div>
+                      {contact.tags && contact.tags.length > 0 && (
                         <div className="flex gap-1">
-                          {contact.tags.map((tag) => (
-                            <Badge key={tag} variant="secondary" className="text-xs">
+                          {contact.tags.map((tag: string, idx: number) => (
+                            <Badge key={idx} variant="secondary" className="text-xs">
                               {tag}
                             </Badge>
                           ))}
@@ -259,38 +302,29 @@ export default function Contacts() {
                   </TableCell>
                   <TableCell>
                     <div className="space-y-1">
-                      <div className="font-medium">{contact.company}</div>
-                      <div className="text-sm text-muted-foreground flex items-center gap-1">
-                        <MapPin className="w-3 h-3" />
-                        {contact.location}
-                      </div>
+                      <div className="font-medium">{contact.company || '-'}</div>
+                      <div className="text-sm text-muted-foreground">{contact.segment || '-'}</div>
                     </div>
                   </TableCell>
                   <TableCell>
                     <div className="space-y-1">
                       <div className="text-sm flex items-center gap-1">
                         <Mail className="w-3 h-3" />
-                        {contact.email}
+                        {contact.email || '-'}
                       </div>
                       <div className="text-sm text-muted-foreground flex items-center gap-1">
                         <Phone className="w-3 h-3" />
-                        {contact.phone}
+                        {contact.phone || '-'}
                       </div>
                     </div>
                   </TableCell>
                   <TableCell>
-                    <Badge className={statusColors[contact.status as keyof typeof statusColors]} variant="secondary">
+                    <Badge className={statusColors[contact.status as keyof typeof statusColors] || 'bg-gray-500/10 text-gray-500'} variant="secondary">
                       {contact.status}
                     </Badge>
                   </TableCell>
                   <TableCell>
-                    <span className="capitalize text-sm">{contact.source}</span>
-                  </TableCell>
-                  <TableCell>
-                    <span className="text-sm">{contact.lastContact}</span>
-                  </TableCell>
-                  <TableCell>
-                    <span className="text-sm font-medium">{contact.callsCount}</span>
+                    <span className="text-sm">{new Date(contact.created_at).toLocaleDateString()}</span>
                   </TableCell>
                   <TableCell>
                     <DropdownMenu>
@@ -308,15 +342,7 @@ export default function Contacts() {
                           <Edit className="w-4 h-4 mr-2" />
                           Edit Contact
                         </DropdownMenuItem>
-                        <DropdownMenuItem>
-                          <Phone className="w-4 h-4 mr-2" />
-                          Call Now
-                        </DropdownMenuItem>
-                        <DropdownMenuItem>
-                          <Copy className="w-4 h-4 mr-2" />
-                          Duplicate
-                        </DropdownMenuItem>
-                        <DropdownMenuItem className="text-destructive">
+                        <DropdownMenuItem className="text-destructive" onClick={() => handleDeleteContact(contact.id)}>
                           <Trash2 className="w-4 h-4 mr-2" />
                           Delete
                         </DropdownMenuItem>
@@ -324,7 +350,8 @@ export default function Contacts() {
                     </DropdownMenu>
                   </TableCell>
                 </TableRow>
-              ))}
+              ))
+              )}
             </TableBody>
           </Table>
         </CardContent>
@@ -380,57 +407,84 @@ export default function Contacts() {
           </DialogHeader>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label htmlFor="contactName">Full Name *</Label>
-              <Input id="contactName" placeholder="John Smith" />
+              <Label htmlFor="first_name">First Name *</Label>
+              <Input 
+                id="first_name" 
+                placeholder="John" 
+                value={newContact.first_name}
+                onChange={(e) => setNewContact({...newContact, first_name: e.target.value})}
+              />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="contactEmail">Email *</Label>
-              <Input id="contactEmail" type="email" placeholder="john@company.com" />
+              <Label htmlFor="last_name">Last Name</Label>
+              <Input 
+                id="last_name" 
+                placeholder="Smith" 
+                value={newContact.last_name}
+                onChange={(e) => setNewContact({...newContact, last_name: e.target.value})}
+              />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="contactPhone">Phone</Label>
-              <Input id="contactPhone" placeholder="+1 (555) 123-4567" />
+              <Label htmlFor="email">Email</Label>
+              <Input 
+                id="email" 
+                type="email" 
+                placeholder="john@company.com" 
+                value={newContact.email}
+                onChange={(e) => setNewContact({...newContact, email: e.target.value})}
+              />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="contactCompany">Company</Label>
-              <Input id="contactCompany" placeholder="TechCorp Inc" />
+              <Label htmlFor="phone">Phone</Label>
+              <Input 
+                id="phone" 
+                placeholder="+1 (555) 123-4567" 
+                value={newContact.phone}
+                onChange={(e) => setNewContact({...newContact, phone: e.target.value})}
+              />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="contactPosition">Position</Label>
-              <Input id="contactPosition" placeholder="VP Sales" />
+              <Label htmlFor="company">Company</Label>
+              <Input 
+                id="company" 
+                placeholder="TechCorp Inc" 
+                value={newContact.company}
+                onChange={(e) => setNewContact({...newContact, company: e.target.value})}
+              />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="contactLocation">Location</Label>
-              <Input id="contactLocation" placeholder="New York, NY" />
+              <Label htmlFor="title">Title</Label>
+              <Input 
+                id="title" 
+                placeholder="VP Sales" 
+                value={newContact.title}
+                onChange={(e) => setNewContact({...newContact, title: e.target.value})}
+              />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="contactSource">Source</Label>
-              <Select>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select source" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="website">Website</SelectItem>
-                  <SelectItem value="referral">Referral</SelectItem>
-                  <SelectItem value="linkedin">LinkedIn</SelectItem>
-                  <SelectItem value="cold-email">Cold Email</SelectItem>
-                </SelectContent>
-              </Select>
+              <Label htmlFor="segment">Segment</Label>
+              <Input 
+                id="segment" 
+                placeholder="Enterprise" 
+                value={newContact.segment}
+                onChange={(e) => setNewContact({...newContact, segment: e.target.value})}
+              />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="contactTags">Tags</Label>
-              <Input id="contactTags" placeholder="enterprise, hot-lead" />
-            </div>
-            <div className="col-span-2 space-y-2">
-              <Label htmlFor="contactNotes">Notes</Label>
-              <Textarea id="contactNotes" placeholder="Additional notes about this contact..." rows={3} />
+              <Label htmlFor="tags">Tags (comma-separated)</Label>
+              <Input 
+                id="tags" 
+                placeholder="enterprise, hot-lead" 
+                value={newContact.tags}
+                onChange={(e) => setNewContact({...newContact, tags: e.target.value})}
+              />
             </div>
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setIsAddContactOpen(false)}>
               Cancel
             </Button>
-            <Button>
+            <Button onClick={handleAddContact}>
               <UserPlus className="w-4 h-4 mr-2" />
               Add Contact
             </Button>
@@ -574,11 +628,11 @@ export default function Contacts() {
           <Users className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
           <h3 className="text-lg font-semibold mb-2">No contacts found</h3>
           <p className="text-muted-foreground mb-4">
-            {searchTerm || statusFilter !== "all" || sourceFilter !== "all"
+            {searchTerm || statusFilter !== "all"
               ? "Try adjusting your search or filters"
               : "Import or add your first contacts to get started"}
           </p>
-          {(!searchTerm && statusFilter === "all" && sourceFilter === "all") && (
+          {(!searchTerm && statusFilter === "all") && (
             <div className="flex justify-center gap-2">
               <Button variant="outline" onClick={() => setIsImportOpen(true)}>
                 <Upload className="w-4 h-4 mr-2" />

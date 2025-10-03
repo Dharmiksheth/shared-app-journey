@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -19,75 +19,70 @@ import {
   User,
   Tag
 } from "lucide-react";
-
-const callHistoryData = [
-  {
-    id: 1,
-    date: "2024-03-15",
-    time: "14:23",
-    contact: "John Smith",
-    phone: "+1 (555) 123-4567",
-    agent: "AI Agent 1",
-    campaign: "Lead Generation Q4",
-    duration: "05:34",
-    outcome: "qualified",
-    status: "completed",
-    recording: "recording_001.mp3",
-    transcript: "Hello John, this is Sarah from TechCorp. I wanted to follow up on your recent inquiry about our software solutions. I understand you're looking for a CRM system that can integrate with your existing tools...",
-    notes: "Qualified lead, interested in enterprise package, scheduled demo for next week"
-  },
-  {
-    id: 2,
-    date: "2024-03-15",
-    time: "13:45",
-    contact: "Sarah Johnson",
-    phone: "+1 (555) 987-6543",
-    agent: "AI Agent 2",
-    campaign: "Follow-up Campaign",
-    duration: "03:12",
-    outcome: "not_interested",
-    status: "completed",
-    recording: "recording_002.mp3",
-    transcript: "Hi Sarah, thanks for taking my call. I understand you downloaded our whitepaper last week about data analytics solutions...",
-    notes: "Not currently in market, budget constraints, follow up in Q2"
-  },
-  {
-    id: 3,
-    date: "2024-03-15",
-    time: "12:30",
-    contact: "Mike Davis",
-    phone: "+1 (555) 456-7890",
-    agent: "AI Agent 1",
-    campaign: "Customer Support",
-    duration: "08:45",
-    outcome: "resolved",
-    status: "completed",
-    recording: "recording_003.mp3",
-    transcript: "Hi Mike, I see you're experiencing some issues with the software. Let me walk through the troubleshooting steps...",
-    notes: "Issue resolved, provided additional training resources"
-  },
-  {
-    id: 4,
-    date: "2024-03-15",
-    time: "11:15",
-    contact: "Emma Wilson",
-    phone: "+1 (555) 234-5678",
-    agent: "AI Agent 3",
-    campaign: "Survey Campaign",
-    duration: "02:28",
-    outcome: "completed",
-    status: "completed",
-    recording: "recording_004.mp3",
-    transcript: "Hi Emma, I'm calling to get your feedback on our recent service...",
-    notes: "Survey completed, very satisfied customer, provided testimonial"
-  }
-];
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { toast } from "sonner";
 
 export default function History() {
-  const [selectedCall, setSelectedCall] = useState(null);
+  const { user } = useAuth();
+  const [calls, setCalls] = useState<any[]>([]);
+  const [transcripts, setTranscripts] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [selectedCall, setSelectedCall] = useState<any>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [filterAgent, setFilterAgent] = useState("all");
   const [filterOutcome, setFilterOutcome] = useState("all");
+
+  useEffect(() => {
+    if (user) {
+      loadCalls();
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (selectedCall) {
+      loadTranscripts(selectedCall.id);
+    }
+  }, [selectedCall]);
+
+  const loadCalls = async () => {
+    try {
+      setIsLoading(true);
+      const { data, error } = await supabase
+        .from('calls')
+        .select(`
+          *,
+          agents(name),
+          contacts(first_name, last_name, phone)
+        `)
+        .in('status', ['completed', 'failed'])
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      setCalls(data || []);
+    } catch (error) {
+      console.error('Error loading calls:', error);
+      toast.error('Failed to load call history');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const loadTranscripts = async (callId: string) => {
+    try {
+      const { data, error } = await supabase
+        .from('call_transcripts')
+        .select('*')
+        .eq('call_id', callId)
+        .order('created_at', { ascending: true });
+
+      if (error) throw error;
+      setTranscripts(data || []);
+    } catch (error) {
+      console.error('Error loading transcripts:', error);
+      toast.error('Failed to load transcripts');
+    }
+  };
 
   const getOutcomeColor = (outcome: string) => {
     switch (outcome) {
@@ -99,15 +94,24 @@ export default function History() {
     }
   };
 
-  const filteredCalls = callHistoryData.filter(call => {
-    const matchesSearch = call.contact.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         call.phone.includes(searchTerm) ||
-                         call.campaign.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesAgent = filterAgent === "all" || call.agent === filterAgent;
+  const filteredCalls = calls.filter(call => {
+    const contactName = call.contacts ? `${call.contacts.first_name} ${call.contacts.last_name}` : '';
+    const agentName = call.agents?.name || '';
+    const matchesSearch = contactName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                         (call.contacts?.phone || '').includes(searchTerm);
+    const matchesAgent = filterAgent === "all" || agentName === filterAgent;
     const matchesOutcome = filterOutcome === "all" || call.outcome === filterOutcome;
     
     return matchesSearch && matchesAgent && matchesOutcome;
   });
+
+  if (isLoading) {
+    return (
+      <div className="p-6">
+        <div className="text-center py-8">Loading call history...</div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-6 space-y-6">
@@ -185,46 +189,55 @@ export default function History() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredCalls.map((call) => (
-                <TableRow key={call.id}>
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <Calendar className="h-4 w-4 text-muted-foreground" />
-                      <div>
-                        <div className="font-medium">{call.date}</div>
-                        <div className="text-sm text-muted-foreground">{call.time}</div>
+              {filteredCalls.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                    No call history found
+                  </TableCell>
+                </TableRow>
+              ) : (
+                filteredCalls.map((call) => (
+                  <TableRow key={call.id}>
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <Calendar className="h-4 w-4 text-muted-foreground" />
+                        <div>
+                          <div className="font-medium">{new Date(call.created_at).toLocaleDateString()}</div>
+                          <div className="text-sm text-muted-foreground">{new Date(call.created_at).toLocaleTimeString()}</div>
+                        </div>
                       </div>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <div>
-                      <div className="font-medium">{call.contact}</div>
-                      <div className="text-sm text-muted-foreground">{call.phone}</div>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <User className="h-4 w-4 text-muted-foreground" />
-                      {call.agent}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <Tag className="h-4 w-4 text-muted-foreground" />
-                      {call.campaign}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <Clock className="h-4 w-4 text-muted-foreground" />
-                      <span className="font-mono">{call.duration}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <Badge className={getOutcomeColor(call.outcome)}>
-                      {call.outcome.replace('_', ' ')}
-                    </Badge>
-                  </TableCell>
+                    </TableCell>
+                    <TableCell>
+                      <div>
+                        <div className="font-medium">
+                          {call.contacts ? `${call.contacts.first_name} ${call.contacts.last_name}` : 'Unknown'}
+                        </div>
+                        <div className="text-sm text-muted-foreground">{call.contacts?.phone || '-'}</div>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <User className="h-4 w-4 text-muted-foreground" />
+                        {call.agents?.name || 'Unknown'}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <Tag className="h-4 w-4 text-muted-foreground" />
+                        {call.campaign_id || '-'}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <Clock className="h-4 w-4 text-muted-foreground" />
+                        <span className="font-mono">{Math.floor((call.duration_seconds || 0) / 60)}:{((call.duration_seconds || 0) % 60).toString().padStart(2, '0')}</span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <Badge className={getOutcomeColor(call.outcome || call.status)}>
+                        {(call.outcome || call.status || 'unknown').replace('_', ' ')}
+                      </Badge>
+                    </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
                       <Button size="sm" variant="ghost">
@@ -238,27 +251,29 @@ export default function History() {
                         </DialogTrigger>
                         <DialogContent className="max-w-4xl max-h-[80vh]">
                           <DialogHeader>
-                            <DialogTitle>Call Details - {call.contact}</DialogTitle>
+                            <DialogTitle>
+                              Call Details - {call.contacts ? `${call.contacts.first_name} ${call.contacts.last_name}` : 'Unknown'}
+                            </DialogTitle>
                           </DialogHeader>
                           <div className="space-y-4">
                             <div className="grid grid-cols-2 gap-4">
                               <div>
                                 <h4 className="font-medium mb-2">Call Information</h4>
                                 <div className="space-y-1 text-sm">
-                                  <div><span className="text-muted-foreground">Date:</span> {call.date} {call.time}</div>
-                                  <div><span className="text-muted-foreground">Duration:</span> {call.duration}</div>
-                                  <div><span className="text-muted-foreground">Agent:</span> {call.agent}</div>
-                                  <div><span className="text-muted-foreground">Campaign:</span> {call.campaign}</div>
+                                  <div><span className="text-muted-foreground">Date:</span> {new Date(call.created_at).toLocaleString()}</div>
+                                  <div><span className="text-muted-foreground">Duration:</span> {Math.floor((call.duration_seconds || 0) / 60)}:{((call.duration_seconds || 0) % 60).toString().padStart(2, '0')}</div>
+                                  <div><span className="text-muted-foreground">Agent:</span> {call.agents?.name || 'Unknown'}</div>
+                                  <div><span className="text-muted-foreground">Status:</span> {call.status}</div>
                                 </div>
                               </div>
                               <div>
                                 <h4 className="font-medium mb-2">Contact Information</h4>
                                 <div className="space-y-1 text-sm">
-                                  <div><span className="text-muted-foreground">Name:</span> {call.contact}</div>
-                                  <div><span className="text-muted-foreground">Phone:</span> {call.phone}</div>
+                                  <div><span className="text-muted-foreground">Name:</span> {call.contacts ? `${call.contacts.first_name} ${call.contacts.last_name}` : 'Unknown'}</div>
+                                  <div><span className="text-muted-foreground">Phone:</span> {call.contacts?.phone || '-'}</div>
                                   <div><span className="text-muted-foreground">Outcome:</span> 
-                                    <Badge className={`ml-2 ${getOutcomeColor(call.outcome)}`}>
-                                      {call.outcome.replace('_', ' ')}
+                                    <Badge className={`ml-2 ${getOutcomeColor(call.outcome || call.status)}`}>
+                                      {(call.outcome || call.status || 'unknown').replace('_', ' ')}
                                     </Badge>
                                   </div>
                                 </div>
@@ -268,20 +283,32 @@ export default function History() {
                             <div>
                               <h4 className="font-medium mb-2">Full Transcript</h4>
                               <ScrollArea className="h-64 w-full border border-border rounded p-4">
-                                <p className="text-sm leading-relaxed">{call.transcript}</p>
+                                {transcripts.length === 0 ? (
+                                  <p className="text-sm text-muted-foreground">No transcript available</p>
+                                ) : (
+                                  <div className="space-y-2">
+                                    {transcripts.map((transcript, idx) => (
+                                      <div key={idx} className="text-sm">
+                                        <span className="font-medium">{transcript.speaker === 'agent' ? 'Agent' : 'Customer'}:</span> {transcript.content}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               </ScrollArea>
                             </div>
                             
                             <div>
                               <h4 className="font-medium mb-2">Notes</h4>
-                              <p className="text-sm text-muted-foreground bg-muted/30 p-3 rounded">{call.notes}</p>
+                              <p className="text-sm text-muted-foreground bg-muted/30 p-3 rounded">{call.notes || 'No notes available'}</p>
                             </div>
                             
                             <div className="flex gap-2">
-                              <Button variant="outline">
-                                <Play className="h-4 w-4 mr-2" />
-                                Play Recording
-                              </Button>
+                              {call.recording_url && (
+                                <Button variant="outline">
+                                  <Play className="h-4 w-4 mr-2" />
+                                  Play Recording
+                                </Button>
+                              )}
                               <Button variant="outline">
                                 <Download className="h-4 w-4 mr-2" />
                                 Download Transcript
@@ -293,7 +320,8 @@ export default function History() {
                     </div>
                   </TableCell>
                 </TableRow>
-              ))}
+              ))
+              )}
             </TableBody>
           </Table>
         </CardContent>
