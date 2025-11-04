@@ -337,8 +337,8 @@ export const analyticsAPI = {
       : 0;
 
     return {
-      activeCalls: activeCalls?.length || 0,
-      dailyCallVolume: todayCalls?.length || 0,
+      activeCallsCount: activeCalls?.length || 0,
+      dailyVolume: todayCalls?.length || 0,
       successRate,
       totalCalls: totalCalls?.length || 0
     };

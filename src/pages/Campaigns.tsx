@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -8,72 +8,51 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Progress } from "@/components/ui/progress";
 import { Plus, Search, Filter, MoreVertical, Play, Pause, Edit, Copy, Trash2, Calendar, Users, Target } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-
-const mockCampaigns = [
-  {
-    id: "1",
-    name: "Q4 Lead Generation",
-    description: "Outbound sales campaign for enterprise leads",
-    status: "active",
-    agent: "Sales Pro",
-    totalContacts: 1500,
-    completed: 750,
-    successful: 112,
-    scheduled: "2024-01-15",
-    estimatedCompletion: "2024-01-22",
-    successRate: 14.9,
-    avgCallDuration: "4:32"
-  },
-  {
-    id: "2",
-    name: "Customer Satisfaction Survey",
-    description: "Post-purchase feedback collection campaign",
-    status: "paused",
-    agent: "Survey Collector", 
-    totalContacts: 800,
-    completed: 320,
-    successful: 256,
-    scheduled: "2024-01-10",
-    estimatedCompletion: "2024-01-25",
-    successRate: 80.0,
-    avgCallDuration: "3:18"
-  },
-  {
-    id: "3",
-    name: "Product Demo Outreach",
-    description: "Schedule demos for new product features",
-    status: "completed",
-    agent: "Sales Pro",
-    totalContacts: 500,
-    completed: 500,
-    successful: 85,
-    scheduled: "2024-01-05",
-    estimatedCompletion: "2024-01-12",
-    successRate: 17.0,
-    avgCallDuration: "5:45"
-  },
-  {
-    id: "4",
-    name: "Renewal Reminders",
-    description: "Proactive outreach for subscription renewals",
-    status: "scheduled",
-    agent: "Support Helper",
-    totalContacts: 1200,
-    completed: 0,
-    successful: 0,
-    scheduled: "2024-01-20",
-    estimatedCompletion: "2024-01-30",
-    successRate: 0,
-    avgCallDuration: "0:00"
-  }
-];
+import { useAuth } from "@/contexts/AuthContext";
+import { campaignAPI, callAPI } from "@/lib/api";
+import { toast } from "sonner";
 
 export default function Campaigns() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [campaigns, setCampaigns] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const filteredCampaigns = mockCampaigns.filter(campaign => {
+  useEffect(() => {
+    if (user) {
+      loadCampaigns();
+    }
+  }, [user]);
+
+  const loadCampaigns = async () => {
+    try {
+      setIsLoading(true);
+      const data = await campaignAPI.getAll();
+      setCampaigns(data || []);
+    } catch (error) {
+      console.error("Error loading campaigns:", error);
+      toast.error("Failed to load campaigns");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDelete = async (campaignId: string) => {
+    if (!confirm("Are you sure you want to delete this campaign?")) return;
+    
+    try {
+      await campaignAPI.delete(campaignId);
+      toast.success("Campaign deleted successfully");
+      loadCampaigns();
+    } catch (error) {
+      console.error("Error deleting campaign:", error);
+      toast.error("Failed to delete campaign");
+    }
+  };
+
+  const filteredCampaigns = campaigns.filter(campaign => {
     const matchesSearch = campaign.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
                          campaign.description.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesStatus = statusFilter === "all" || campaign.status === statusFilter;
@@ -99,6 +78,14 @@ export default function Campaigns() {
       default: return null;
     }
   };
+
+  if (isLoading) {
+    return (
+      <div className="p-6 flex items-center justify-center">
+        <Calendar className="w-8 h-8 animate-pulse text-muted-foreground" />
+      </div>
+    );
+  }
 
   return (
     <div className="p-6 space-y-6">
@@ -182,7 +169,7 @@ export default function Campaigns() {
                         Resume Campaign
                       </DropdownMenuItem>
                     ) : null}
-                    <DropdownMenuItem className="text-destructive">
+                    <DropdownMenuItem className="text-destructive" onClick={() => handleDelete(campaign.id)}>
                       <Trash2 className="w-4 h-4 mr-2" />
                       Delete
                     </DropdownMenuItem>
@@ -196,57 +183,55 @@ export default function Campaigns() {
               <div className="grid grid-cols-2 gap-4 text-sm">
                 <div>
                   <span className="text-muted-foreground block">Agent</span>
-                  <span className="font-medium">{campaign.agent}</span>
+                  <span className="font-medium">{campaign.agents?.name || "N/A"}</span>
                 </div>
                 <div>
-                  <span className="text-muted-foreground block">Success Rate</span>
-                  <span className="font-medium">{campaign.successRate}%</span>
+                  <span className="text-muted-foreground block">Contacts</span>
+                  <span className="font-medium">{campaign.campaign_contacts?.length || 0}</span>
                 </div>
               </div>
 
               {/* Progress */}
               <div className="space-y-2">
                 <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Progress</span>
-                  <span className="font-medium">
-                    {campaign.completed} / {campaign.totalContacts}
-                  </span>
+                  <span className="text-muted-foreground">Status</span>
+                  <span className="font-medium capitalize">{campaign.status}</span>
                 </div>
-                <Progress 
-                  value={(campaign.completed / campaign.totalContacts) * 100} 
-                  className="h-2" 
-                />
               </div>
 
               {/* Stats Grid */}
               <div className="grid grid-cols-2 gap-4 text-sm pt-2 border-t">
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
-                    <Users className="w-4 h-4 text-muted-foreground" />
-                    <span className="text-muted-foreground">Total Contacts</span>
+                    <Calendar className="w-4 h-4 text-muted-foreground" />
+                    <span className="text-muted-foreground">Created</span>
                   </div>
-                  <span className="font-medium text-lg">{campaign.totalContacts.toLocaleString()}</span>
+                  <span className="font-medium text-sm">{new Date(campaign.created_at).toLocaleDateString()}</span>
                 </div>
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
                     <Target className="w-4 h-4 text-muted-foreground" />
-                    <span className="text-muted-foreground">Successful</span>
+                    <span className="text-muted-foreground">Updated</span>
                   </div>
-                  <span className="font-medium text-lg">{campaign.successful}</span>
+                  <span className="font-medium text-sm">{new Date(campaign.updated_at).toLocaleDateString()}</span>
                 </div>
               </div>
 
               {/* Timing Info */}
-              <div className="space-y-2 text-sm pt-2 border-t">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Started:</span>
-                  <span className="font-medium">{campaign.scheduled}</span>
+              {campaign.scheduled_start && (
+                <div className="space-y-2 text-sm pt-2 border-t">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Scheduled Start:</span>
+                    <span className="font-medium">{new Date(campaign.scheduled_start).toLocaleDateString()}</span>
+                  </div>
+                  {campaign.scheduled_end && (
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Scheduled End:</span>
+                      <span className="font-medium">{new Date(campaign.scheduled_end).toLocaleDateString()}</span>
+                    </div>
+                  )}
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Est. Completion:</span>
-                  <span className="font-medium">{campaign.estimatedCompletion}</span>
-                </div>
-              </div>
+              )}
 
               {/* Action Buttons */}
               <div className="flex gap-2 pt-2">
