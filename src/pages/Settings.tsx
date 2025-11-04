@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { profileAPI } from "@/lib/api";
+import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -102,11 +105,15 @@ const integrations = [
 ];
 
 export default function Settings() {
+  const { toast } = useToast();
   const [currentTab, setCurrentTab] = useState("profile");
   const [isInviteOpen, setIsInviteOpen] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  
   const [companySettings, setCompanySettings] = useState({
-    companyName: "AI Caller Inc",
-    website: "https://aicaller.com",
+    companyName: "",
+    website: "",
     industry: "technology",
     size: "50-100",
     timezone: "UTC-5",
@@ -116,12 +123,12 @@ export default function Settings() {
   });
 
   const [userProfile, setUserProfile] = useState({
-    firstName: "John",
-    lastName: "Smith",
-    email: "john@company.com",
-    phone: "+1 (555) 123-4567",
-    position: "VP Sales",
-    location: "New York, NY",
+    firstName: "",
+    lastName: "",
+    email: "",
+    phone: "",
+    position: "",
+    location: "",
     notifications: {
       email: true,
       sms: false,
@@ -129,6 +136,127 @@ export default function Settings() {
       campaignUpdates: true
     }
   });
+
+  const [passwordData, setPasswordData] = useState({
+    current: "",
+    new: "",
+    confirm: ""
+  });
+
+  // Load user profile and auth data
+  useEffect(() => {
+    loadUserData();
+  }, []);
+
+  const loadUserData = async () => {
+    try {
+      setIsLoading(true);
+      const { data: { user } } = await supabase.auth.getUser();
+      
+      if (user) {
+        setUserProfile(prev => ({ ...prev, email: user.email || "" }));
+        
+        const profile = await profileAPI.get();
+        if (profile) {
+          setUserProfile(prev => ({
+            ...prev,
+            firstName: profile.first_name || "",
+            lastName: profile.last_name || "",
+          }));
+          
+          setCompanySettings(prev => ({
+            ...prev,
+            companyName: profile.company_name || "",
+          }));
+        }
+      }
+    } catch (error) {
+      console.error("Error loading user data:", error);
+      toast({
+        title: "Error",
+        description: "Failed to load user data",
+        variant: "destructive"
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSaveProfile = async () => {
+    try {
+      setIsSaving(true);
+      await profileAPI.update({
+        first_name: userProfile.firstName,
+        last_name: userProfile.lastName,
+        company_name: companySettings.companyName,
+      });
+      
+      toast({
+        title: "Success",
+        description: "Profile updated successfully",
+      });
+    } catch (error) {
+      console.error("Error saving profile:", error);
+      toast({
+        title: "Error",
+        description: "Failed to save profile",
+        variant: "destructive"
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleChangePassword = async () => {
+    if (!passwordData.new || !passwordData.confirm) {
+      toast({
+        title: "Error",
+        description: "Please fill in all password fields",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    if (passwordData.new !== passwordData.confirm) {
+      toast({
+        title: "Error",
+        description: "New passwords do not match",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    if (passwordData.new.length < 6) {
+      toast({
+        title: "Error",
+        description: "Password must be at least 6 characters",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    try {
+      const { error } = await supabase.auth.updateUser({
+        password: passwordData.new
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Success",
+        description: "Password updated successfully",
+      });
+      
+      setPasswordData({ current: "", new: "", confirm: "" });
+    } catch (error) {
+      console.error("Error changing password:", error);
+      toast({
+        title: "Error",
+        description: "Failed to update password",
+        variant: "destructive"
+      });
+    }
+  };
 
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
@@ -138,9 +266,9 @@ export default function Settings() {
           <h1 className="text-3xl font-bold text-foreground">Settings</h1>
           <p className="text-muted-foreground">Manage your account, company, and integrations</p>
         </div>
-        <Button>
+        <Button onClick={handleSaveProfile} disabled={isSaving || isLoading}>
           <Save className="w-4 h-4 mr-2" />
-          Save All Changes
+          {isSaving ? "Saving..." : "Save All Changes"}
         </Button>
       </div>
 
@@ -774,20 +902,35 @@ export default function Settings() {
             <CardContent className="space-y-6">
               <div className="space-y-4">
                 <h4 className="font-medium">Password Security</h4>
-                <div className="space-y-3">
+                  <div className="space-y-3">
                   <div className="space-y-2">
                     <Label htmlFor="currentPassword">Current Password</Label>
-                    <Input id="currentPassword" type="password" />
+                    <Input 
+                      id="currentPassword" 
+                      type="password"
+                      value={passwordData.current}
+                      onChange={(e) => setPasswordData({...passwordData, current: e.target.value})}
+                    />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="newPassword">New Password</Label>
-                    <Input id="newPassword" type="password" />
+                    <Input 
+                      id="newPassword" 
+                      type="password"
+                      value={passwordData.new}
+                      onChange={(e) => setPasswordData({...passwordData, new: e.target.value})}
+                    />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="confirmPassword">Confirm New Password</Label>
-                    <Input id="confirmPassword" type="password" />
+                    <Input 
+                      id="confirmPassword" 
+                      type="password"
+                      value={passwordData.confirm}
+                      onChange={(e) => setPasswordData({...passwordData, confirm: e.target.value})}
+                    />
                   </div>
-                  <Button>
+                  <Button onClick={handleChangePassword}>
                     Update Password
                   </Button>
                 </div>
