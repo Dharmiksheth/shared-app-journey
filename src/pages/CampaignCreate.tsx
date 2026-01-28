@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -10,33 +10,29 @@ import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ArrowLeft, Calendar as CalendarIcon, Users, Target, Clock, Save, Play } from "lucide-react";
+import { ArrowLeft, Calendar as CalendarIcon, Users, Target, Clock, Save, Play, Loader2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/contexts/AuthContext";
+import { agentAPI, contactAPI, campaignAPI } from "@/lib/api";
+import { toast } from "sonner";
 import { format } from "date-fns";
-
-const mockAgents = [
-  { id: "1", name: "Sales Pro", status: "active" },
-  { id: "2", name: "Support Helper", status: "active" },
-  { id: "3", name: "Survey Collector", status: "inactive" }
-];
-
-const mockContactLists = [
-  { id: "1", name: "Q4 Prospects", count: 1500, lastUpdated: "2024-01-15" },
-  { id: "2", name: "Existing Customers", count: 800, lastUpdated: "2024-01-10" },
-  { id: "3", name: "Trial Users", count: 350, lastUpdated: "2024-01-12" }
-];
 
 export default function CampaignCreate() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [currentTab, setCurrentTab] = useState("basic");
   const [date, setDate] = useState<Date>();
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [agents, setAgents] = useState<any[]>([]);
+  const [contacts, setContacts] = useState<any[]>([]);
   const [formData, setFormData] = useState({
     name: "",
     description: "",
     objective: "",
     agent: "",
-    contactLists: [] as string[],
-    scheduleType: "immediate", // immediate, scheduled, recurring
+    selectedContacts: [] as string[],
+    scheduleType: "immediate",
     scheduledDate: null as Date | null,
     timeZone: "UTC",
     callHours: {
@@ -44,7 +40,7 @@ export default function CampaignCreate() {
       end: "17:00"
     },
     maxCallsPerDay: 100,
-    callInterval: 60, // minutes between calls
+    callInterval: 60,
     successCriteria: "",
     maxAttempts: 3,
     complianceSettings: {
@@ -54,28 +50,84 @@ export default function CampaignCreate() {
     }
   });
 
-  const handleSave = () => {
-    console.log("Saving campaign:", formData);
-    navigate("/campaigns");
+  useEffect(() => {
+    if (user) {
+      loadData();
+    }
+  }, [user]);
+
+  const loadData = async () => {
+    try {
+      const [agentsData, contactsData] = await Promise.all([
+        agentAPI.getAll(),
+        contactAPI.getAll()
+      ]);
+      setAgents(agentsData || []);
+      setContacts(contactsData || []);
+    } catch (error) {
+      console.error("Error loading data:", error);
+      toast.error("Failed to load agents and contacts");
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const handleLaunch = () => {
-    console.log("Launching campaign:", formData);
-    navigate("/campaigns");
+  const handleSave = async (launch = false) => {
+    if (!formData.name) {
+      toast.error("Please enter a campaign name");
+      return;
+    }
+    if (!formData.agent) {
+      toast.error("Please select an agent");
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const campaign = await campaignAPI.create({
+        name: formData.name,
+        description: formData.description,
+        agent_id: formData.agent,
+        status: launch ? 'active' : 'draft',
+        scheduled_start: formData.scheduleType === 'scheduled' && date ? date.toISOString() : null,
+        scheduled_end: null,
+        success_criteria: { criteria: formData.successCriteria, maxAttempts: formData.maxAttempts },
+        compliance_settings: formData.complianceSettings
+      });
+
+      // Add selected contacts to campaign
+      if (formData.selectedContacts.length > 0 && campaign) {
+        await campaignAPI.addContacts(campaign.id, formData.selectedContacts);
+      }
+
+      toast.success(launch ? "Campaign launched successfully!" : "Campaign saved as draft");
+      navigate("/campaigns");
+    } catch (error) {
+      console.error("Error saving campaign:", error);
+      toast.error("Failed to save campaign");
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const toggleContactList = (listId: string) => {
+  const toggleContactSelection = (contactId: string) => {
     setFormData(prev => ({
       ...prev,
-      contactLists: prev.contactLists.includes(listId)
-        ? prev.contactLists.filter(id => id !== listId)
-        : [...prev.contactLists, listId]
+      selectedContacts: prev.selectedContacts.includes(contactId)
+        ? prev.selectedContacts.filter(id => id !== contactId)
+        : [...prev.selectedContacts, contactId]
     }));
   };
 
-  const selectedContactsCount = mockContactLists
-    .filter(list => formData.contactLists.includes(list.id))
-    .reduce((total, list) => total + list.count, 0);
+  const selectedContactsCount = formData.selectedContacts.length;
+
+  if (isLoading) {
+    return (
+      <div className="p-6 flex items-center justify-center">
+        <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
 
   return (
     <div className="p-6 max-w-4xl mx-auto space-y-6">
@@ -89,13 +141,13 @@ export default function CampaignCreate() {
           <p className="text-muted-foreground">Set up your calling campaign</p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={handleSave}>
+          <Button variant="outline" onClick={() => handleSave(false)} disabled={isSaving}>
             <Save className="w-4 h-4 mr-2" />
-            Save Draft
+            {isSaving ? "Saving..." : "Save Draft"}
           </Button>
-          <Button onClick={handleLaunch}>
+          <Button onClick={() => handleSave(true)} disabled={isSaving}>
             <Play className="w-4 h-4 mr-2" />
-            Launch Campaign
+            {isSaving ? "Launching..." : "Launch Campaign"}
           </Button>
         </div>
       </div>
@@ -121,7 +173,7 @@ export default function CampaignCreate() {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-2">
-                <Label htmlFor="name">Campaign Name</Label>
+                <Label htmlFor="name">Campaign Name *</Label>
                 <Input
                   id="name"
                   placeholder="e.g., Q4 Lead Generation, Customer Satisfaction Survey"
@@ -159,17 +211,21 @@ export default function CampaignCreate() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="agent">Assigned Agent</Label>
+                <Label htmlFor="agent">Assigned Agent *</Label>
                 <Select value={formData.agent} onValueChange={(value) => setFormData({...formData, agent: value})}>
                   <SelectTrigger>
                     <SelectValue placeholder="Select an AI agent" />
                   </SelectTrigger>
                   <SelectContent>
-                    {mockAgents.map((agent) => (
-                      <SelectItem key={agent.id} value={agent.id} disabled={agent.status === "inactive"}>
-                        {agent.name} {agent.status === "inactive" && "(Inactive)"}
-                      </SelectItem>
-                    ))}
+                    {agents.length === 0 ? (
+                      <SelectItem value="none" disabled>No agents available - create one first</SelectItem>
+                    ) : (
+                      agents.map((agent) => (
+                        <SelectItem key={agent.id} value={agent.id} disabled={!agent.is_active}>
+                          {agent.name} {!agent.is_active && "(Inactive)"}
+                        </SelectItem>
+                      ))
+                    )}
                   </SelectContent>
                 </Select>
               </div>
@@ -193,55 +249,56 @@ export default function CampaignCreate() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Users className="w-5 h-5" />
-                Contact Lists
+                Select Contacts
               </CardTitle>
               <CardDescription>
-                Select the contact lists for this campaign
+                Choose contacts to include in this campaign
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="space-y-4">
-                {mockContactLists.map((list) => (
-                  <div
-                    key={list.id}
-                    className={`p-4 border rounded-lg cursor-pointer transition-colors ${
-                      formData.contactLists.includes(list.id)
-                        ? 'border-primary bg-primary/5'
-                        : 'border-border hover:border-primary/50'
-                    }`}
-                    onClick={() => toggleContactList(list.id)}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h4 className="font-medium">{list.name}</h4>
-                        <p className="text-sm text-muted-foreground">
-                          {list.count.toLocaleString()} contacts • Last updated {list.lastUpdated}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <div className={`w-4 h-4 rounded border-2 ${
-                          formData.contactLists.includes(list.id)
-                            ? 'bg-primary border-primary'
-                            : 'border-border'
-                        }`} />
+              {contacts.length === 0 ? (
+                <div className="text-center py-8 text-muted-foreground">
+                  No contacts available. Add contacts first to include them in campaigns.
+                  <Button variant="link" onClick={() => navigate('/contacts')}>Go to Contacts</Button>
+                </div>
+              ) : (
+                <div className="space-y-4 max-h-96 overflow-y-auto">
+                  {contacts.map((contact) => (
+                    <div
+                      key={contact.id}
+                      className={`p-4 border rounded-lg cursor-pointer transition-colors ${
+                        formData.selectedContacts.includes(contact.id)
+                          ? 'border-primary bg-primary/5'
+                          : 'border-border hover:border-primary/50'
+                      }`}
+                      onClick={() => toggleContactSelection(contact.id)}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h4 className="font-medium">{contact.first_name} {contact.last_name}</h4>
+                          <p className="text-sm text-muted-foreground">
+                            {contact.email || contact.phone || 'No contact info'} • {contact.company || 'No company'}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <div className={`w-4 h-4 rounded border-2 ${
+                            formData.selectedContacts.includes(contact.id)
+                              ? 'bg-primary border-primary'
+                              : 'border-border'
+                          }`} />
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
 
-              {formData.contactLists.length > 0 && (
+              {selectedContactsCount > 0 && (
                 <div className="p-4 bg-accent rounded-lg">
                   <h4 className="font-medium mb-2">Campaign Summary</h4>
-                  <div className="grid grid-cols-2 gap-4 text-sm">
-                    <div>
-                      <span className="text-muted-foreground">Total Contacts:</span>
-                      <span className="font-medium ml-2">{selectedContactsCount.toLocaleString()}</span>
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground">Selected Lists:</span>
-                      <span className="font-medium ml-2">{formData.contactLists.length}</span>
-                    </div>
+                  <div className="text-sm">
+                    <span className="text-muted-foreground">Selected Contacts:</span>
+                    <span className="font-medium ml-2">{selectedContactsCount}</span>
                   </div>
                 </div>
               )}
@@ -361,7 +418,7 @@ export default function CampaignCreate() {
                     id="maxCalls"
                     type="number"
                     value={formData.maxCallsPerDay}
-                    onChange={(e) => setFormData({...formData, maxCallsPerDay: parseInt(e.target.value)})}
+                    onChange={(e) => setFormData({...formData, maxCallsPerDay: parseInt(e.target.value) || 100})}
                   />
                 </div>
                 <div className="space-y-2">
@@ -370,7 +427,7 @@ export default function CampaignCreate() {
                     id="interval"
                     type="number"
                     value={formData.callInterval}
-                    onChange={(e) => setFormData({...formData, callInterval: parseInt(e.target.value)})}
+                    onChange={(e) => setFormData({...formData, callInterval: parseInt(e.target.value) || 60})}
                   />
                 </div>
               </div>
@@ -430,7 +487,7 @@ export default function CampaignCreate() {
                   <div className="space-y-1">
                     <Label>Recording Consent</Label>
                     <p className="text-sm text-muted-foreground">
-                      Ask for consent before recording calls
+                      Announce that calls are being recorded
                     </p>
                   </div>
                   <Switch
@@ -443,19 +500,15 @@ export default function CampaignCreate() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="optOut">Opt-out Keyword</Label>
+                  <Label htmlFor="optOut">Opt-Out Keyword</Label>
                   <Input
                     id="optOut"
-                    placeholder="e.g., STOP, REMOVE"
                     value={formData.complianceSettings.optOutKeyword}
                     onChange={(e) => setFormData({
                       ...formData,
                       complianceSettings: {...formData.complianceSettings, optOutKeyword: e.target.value}
                     })}
                   />
-                  <p className="text-sm text-muted-foreground">
-                    Keyword that contacts can say to be removed from the campaign
-                  </p>
                 </div>
               </div>
             </CardContent>

@@ -4,46 +4,20 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from 'recharts';
-import { TrendingUp, TrendingDown, Phone, Users, Clock, Target, Play, UserPlus, FileText } from "lucide-react";
+import { Phone, Users, Clock, Target, Play, UserPlus, FileText } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { apiService } from "@/lib/api";
+import { apiService, callAPI, campaignAPI } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-
-const callVolumeData = [
-  { time: '9:00', calls: 12 },
-  { time: '10:00', calls: 25 },
-  { time: '11:00', calls: 18 },
-  { time: '12:00', calls: 35 },
-  { time: '13:00', calls: 42 },
-  { time: '14:00', calls: 28 },
-  { time: '15:00', calls: 31 },
-];
-
-const campaignPerformanceData = [
-  { name: 'Lead Generation', calls: 124, success: 89 },
-  { name: 'Follow-up', calls: 76, success: 52 },
-  { name: 'Survey', calls: 43, success: 38 },
-  { name: 'Support', calls: 28, success: 24 },
-];
-
-const activeCallsData = [
-  { id: 1, contact: "John Smith", agent: "AI Agent 1", duration: "03:24", status: "active", campaign: "Lead Gen Q4" },
-  { id: 2, contact: "Sarah Johnson", agent: "AI Agent 2", duration: "01:47", status: "active", campaign: "Follow-up" },
-  { id: 3, contact: "Mike Davis", agent: "AI Agent 1", duration: "05:12", status: "hold", campaign: "Support" },
-];
-
-const upcomingCalls = [
-  { time: "15:30", contact: "Emma Wilson", campaign: "Lead Generation", agent: "AI Agent 3" },
-  { time: "16:00", contact: "Robert Brown", campaign: "Follow-up", agent: "AI Agent 1" },
-  { time: "16:15", contact: "Lisa Garcia", campaign: "Survey", agent: "AI Agent 2" },
-];
 
 export default function Dashboard() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [metrics, setMetrics] = useState<any>(null);
   const [activeCalls, setActiveCalls] = useState<any[]>([]);
+  const [upcomingCalls, setUpcomingCalls] = useState<any[]>([]);
+  const [campaignData, setCampaignData] = useState<any[]>([]);
+  const [callVolumeData, setCallVolumeData] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -54,15 +28,58 @@ export default function Dashboard() {
 
   const loadDashboardData = async () => {
     try {
-      const [metricsData, callsData] = await Promise.all([
+      const [metricsData, callsData, campaignsData] = await Promise.all([
         apiService.analytics.getDashboardMetrics(),
-        apiService.calls.getAll()
+        callAPI.getAll(),
+        campaignAPI.getAll()
       ]);
       
       setMetrics(metricsData);
+      
+      // Filter active calls
       setActiveCalls(callsData.filter((call: any) => 
-        call.status === 'in-progress' || call.status === 'monitoring'
+        call.status === 'in-progress' || call.status === 'monitoring' || call.status === 'connecting'
       ).slice(0, 5));
+
+      // Get scheduled/upcoming calls
+      setUpcomingCalls(callsData.filter((call: any) => 
+        call.status === 'scheduled' && call.scheduled_at
+      ).slice(0, 5));
+
+      // Process campaign performance data
+      const campaignPerformance = campaignsData.map((campaign: any) => ({
+        name: campaign.name?.substring(0, 15) || 'Campaign',
+        contacts: campaign.campaign_contacts?.length || 0,
+        status: campaign.status
+      })).slice(0, 4);
+      setCampaignData(campaignPerformance);
+
+      // Calculate call volume by hour from today's calls
+      const today = new Date().toISOString().split('T')[0];
+      const todayCalls = callsData.filter((call: any) => 
+        call.created_at && call.created_at.startsWith(today)
+      );
+      
+      const hourlyData: Record<string, number> = {};
+      for (let i = 9; i <= 17; i++) {
+        const hour = i.toString().padStart(2, '0');
+        hourlyData[`${hour}:00`] = 0;
+      }
+      
+      todayCalls.forEach((call: any) => {
+        const hour = new Date(call.created_at).getHours();
+        const hourKey = `${hour.toString().padStart(2, '0')}:00`;
+        if (hourlyData[hourKey] !== undefined) {
+          hourlyData[hourKey]++;
+        }
+      });
+      
+      const volumeData = Object.entries(hourlyData).map(([time, calls]) => ({
+        time,
+        calls
+      }));
+      setCallVolumeData(volumeData);
+
     } catch (error) {
       console.error("Error loading dashboard data:", error);
       toast.error("Failed to load dashboard data");
@@ -125,14 +142,14 @@ export default function Dashboard() {
         
         <Card className="shadow-card">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Conversion Rate</CardTitle>
+            <CardTitle className="text-sm font-medium">Total Calls</CardTitle>
             <Clock className="h-4 w-4 text-warning" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{isLoading ? "..." : metrics?.totalCalls || 0}</div>
             <div className="flex items-center text-xs text-muted-foreground">
               <Clock className="h-3 w-3 mr-1" />
-              Total calls
+              All time
             </div>
           </CardContent>
         </Card>
@@ -161,17 +178,16 @@ export default function Dashboard() {
         <Card className="shadow-card">
           <CardHeader>
             <CardTitle>Campaign Performance</CardTitle>
-            <CardDescription>Success rates by campaign type</CardDescription>
+            <CardDescription>Contacts per campaign</CardDescription>
           </CardHeader>
           <CardContent>
             <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={campaignPerformanceData}>
+              <BarChart data={campaignData.length > 0 ? campaignData : [{ name: 'No campaigns', contacts: 0 }]}>
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="name" />
                 <YAxis />
                 <Tooltip />
-                <Bar dataKey="calls" fill="hsl(var(--secondary))" />
-                <Bar dataKey="success" fill="hsl(var(--accent))" />
+                <Bar dataKey="contacts" fill="hsl(var(--primary))" />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>
@@ -194,8 +210,10 @@ export default function Dashboard() {
               activeCalls.map((call: any) => (
                 <div key={call.id} className="flex items-center justify-between p-3 border border-border rounded-lg hover:bg-accent/5 cursor-pointer" onClick={() => navigate('/monitoring')}>
                   <div className="flex-1">
-                    <div className="font-medium text-foreground">Call {call.id.slice(0, 8)}</div>
-                    <div className="text-sm text-muted-foreground">Status: {call.status}</div>
+                    <div className="font-medium text-foreground">
+                      {call.contacts ? `${call.contacts.first_name} ${call.contacts.last_name}` : `Call ${call.id.slice(0, 8)}`}
+                    </div>
+                    <div className="text-sm text-muted-foreground">Agent: {call.agents?.name || 'Unknown'}</div>
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge variant={call.status === 'in-progress' ? 'default' : 'secondary'}>
@@ -238,18 +256,26 @@ export default function Dashboard() {
             <CardDescription>Next calls in the queue</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            {upcomingCalls.map((call, index) => (
-              <div key={index} className="flex items-center justify-between p-3 border border-border rounded-lg">
-                <div className="flex-1">
-                  <div className="font-medium text-foreground">{call.contact}</div>
-                  <div className="text-sm text-muted-foreground">{call.campaign}</div>
+            {upcomingCalls.length === 0 ? (
+              <div className="text-center py-4 text-muted-foreground">No upcoming calls scheduled</div>
+            ) : (
+              upcomingCalls.map((call: any) => (
+                <div key={call.id} className="flex items-center justify-between p-3 border border-border rounded-lg">
+                  <div className="flex-1">
+                    <div className="font-medium text-foreground">
+                      {call.contacts ? `${call.contacts.first_name} ${call.contacts.last_name}` : 'Unknown Contact'}
+                    </div>
+                    <div className="text-sm text-muted-foreground">{call.campaigns?.name || 'Direct Call'}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-medium text-primary">
+                      {call.scheduled_at ? new Date(call.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-'}
+                    </div>
+                    <div className="text-sm text-muted-foreground">{call.agents?.name || 'Unknown'}</div>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <div className="font-medium text-primary">{call.time}</div>
-                  <div className="text-sm text-muted-foreground">{call.agent}</div>
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </CardContent>
         </Card>
         
@@ -274,9 +300,9 @@ export default function Dashboard() {
             <div className="space-y-2">
               <div className="flex justify-between text-sm">
                 <span>Daily Quota Usage</span>
-                <span>247/500</span>
+                <span>{metrics?.dailyVolume || 0}/500</span>
               </div>
-              <Progress value={49.4} className="h-2" />
+              <Progress value={((metrics?.dailyVolume || 0) / 500) * 100} className="h-2" />
             </div>
           </CardContent>
         </Card>
