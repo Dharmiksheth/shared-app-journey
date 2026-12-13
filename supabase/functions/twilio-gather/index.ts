@@ -32,7 +32,7 @@ function resolveAiProvider(): { url: string; apiKey: string; model: string } {
     return {
       url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
       apiKey: geminiKey,
-      model: Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash',
+      model: Deno.env.get('GEMINI_MODEL') || 'gemini-3.5-flash-lite',
     };
   }
 
@@ -217,16 +217,22 @@ ${(knowledgeBase || 'No knowledge base was provided.').slice(0, 12000)}`;
 
     let aiResponse: Response | null = null;
     let aiError = '';
+    // Google retires model names; try the configured one, then Google's "latest" aliases.
+    const modelsToTry = isGemini
+      ? [aiProvider.model, 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest'].filter((m, i, arr) => arr.indexOf(m) === i)
+      : [aiProvider.model];
     try {
-      aiResponse = await askModel(aiProvider.model, true);
-      if (!aiResponse.ok && aiResponse.status === 400) {
-        console.error('AI 400, retrying without reasoning_effort:', (await aiResponse.text()).slice(0, 300));
-        aiResponse = await askModel(aiProvider.model, false);
-      }
-      // Wrong or retired model name: retry once with a model that exists.
-      if (!aiResponse.ok && [400, 404].includes(aiResponse.status) && aiProvider.model !== 'gemini-2.5-flash' && isGemini) {
-        console.error('AI model rejected, retrying with gemini-2.5-flash:', aiProvider.model, aiResponse.status);
-        aiResponse = await askModel('gemini-2.5-flash', true);
+      for (const model of modelsToTry) {
+        aiResponse = await askModel(model, true);
+        if (aiResponse.status === 400) {
+          // Some models reject reasoning_effort; try again without it.
+          console.error('AI 400 with reasoning_effort:', model, (await aiResponse.text()).slice(0, 200));
+          aiResponse = await askModel(model, false);
+        }
+        if (aiResponse.ok) break;
+        if (![400, 404].includes(aiResponse.status)) break; // key/quota problems will not be fixed by another model
+        console.error('AI model rejected, trying next:', model, aiResponse.status);
+        if (model !== modelsToTry[modelsToTry.length - 1]) await aiResponse.text();
       }
     } catch (error) {
       aiError = `AI request failed or timed out: ${error instanceof Error ? error.message : String(error)}`;
