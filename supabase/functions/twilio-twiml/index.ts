@@ -75,7 +75,7 @@ serve(async (req) => {
       }
     }
 
-    const gatherUrl = `${supabaseUrl}/functions/v1/twilio-gather?callId=${callId ?? ''}&agentId=${agentId ?? ''}`;
+    const gatherUrl = `${supabaseUrl}/functions/v1/twilio-gather?callId=${callId ?? ''}&agentId=${agentId ?? ''}&silence=0`;
     const gatherUrlEscaped = escapeXml(gatherUrl);
     const greetingEscaped = escapeXml(greeting);
 

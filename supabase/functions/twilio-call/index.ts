@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.58.0";
+import { normalizePhone, placeTwilioCall } from "../_shared/twilioDial.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -32,68 +33,43 @@ serve(async (req) => {
     console.log(`Twilio action: ${action}`, { callId, contactPhone });
 
     if (action === 'initiate_call') {
-      const supabaseUrl = Deno.env.get('SUPABASE_URL');
-      const twimlUrl = `${supabaseUrl}/functions/v1/twilio-twiml?callId=${callId}&agentId=${agentId}`;
-
-      const basicAuth = btoa(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`);
-      const twilioResponse = await fetch(
-        `https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Calls.json`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Basic ${basicAuth}`,
-            'Content-Type': 'application/x-www-form-urlencoded',
-          },
-          body: new URLSearchParams({
-            To: contactPhone,
-            From: TWILIO_PHONE_NUMBER,
-            Url: twimlUrl,
-            StatusCallback: `${supabaseUrl}/functions/v1/webhook-handler`,
-            StatusCallbackEvent: 'initiated,ringing,answered,completed',
-            StatusCallbackMethod: 'POST',
-            Record: 'true',
-            RecordingStatusCallback: `${supabaseUrl}/functions/v1/webhook-handler`,
-            RecordingStatusCallbackMethod: 'POST'
-          }),
-        }
-      );
-
-      if (!twilioResponse.ok) {
-        const error = await twilioResponse.text();
-        console.error('Twilio API error:', error);
-        throw new Error(`Twilio API error: ${error}`);
+      const to = normalizePhone(contactPhone);
+      if (!to) {
+        const message = `"${contactPhone}" is not a valid phone number. Use the country code, for example +14155552671.`;
+        await supabase.from('calls').update({ status: 'failed', outcome: 'failed', notes: message }).eq('id', callId);
+        return new Response(JSON.stringify({ success: false, error: message }), {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
       }
 
-      const twilioData = await twilioResponse.json();
-      console.log('Call initiated:', twilioData.sid);
+      const result = await placeTwilioCall({ to, callId, agentId });
+      if (!result.ok) {
+        console.error('Twilio call failed:', result.error);
+        await supabase
+          .from('calls')
+          .update({ status: 'failed', outcome: 'failed', notes: result.error, ended_at: new Date().toISOString() })
+          .eq('id', callId);
+        // 200 on purpose: the app shows `error` verbatim (a non-2xx hides it behind a generic message).
+        return new Response(JSON.stringify({ success: false, error: result.error }), {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
 
       const startedAt = new Date().toISOString();
+      const notes = result.mode === 'minimal'
+        ? `Placed without status callbacks because Twilio rejected them: ${result.fallbackReason}`
+        : null;
       const { error: sidUpdateError } = await supabase
         .from('calls')
-        .update({
-          status: 'in_progress',
-          twilio_call_sid: twilioData.sid,
-          started_at: startedAt
-        })
+        .update({ status: 'in_progress', twilio_call_sid: result.sid, started_at: startedAt, notes })
         .eq('id', callId);
 
       // Fallback if migration adding twilio_call_sid has not been pushed yet
       if (sidUpdateError) {
-        await supabase
-          .from('calls')
-          .update({
-            status: 'in_progress',
-            recording_url: twilioData.sid,
-            started_at: startedAt
-          })
-          .eq('id', callId);
+        await supabase.from('calls').update({ status: 'in_progress', recording_url: result.sid, started_at: startedAt }).eq('id', callId);
       }
 
-      return new Response(JSON.stringify({
-        success: true,
-        twilioCallSid: twilioData.sid,
-        status: twilioData.status
-      }), {
+      return new Response(JSON.stringify({ success: true, twilioCallSid: result.sid, mode: result.mode }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }

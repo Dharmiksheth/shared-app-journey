@@ -77,6 +77,7 @@ export function TestCallDialog({ open, onOpenChange, agentId, agentName }: TestC
       });
 
       if (error) throw error;
+      if (data?.error) throw new Error(data.error);
 
       toast.success(`Call initiated to ${phoneNumber}!`, {
         description: "The AI agent will call this number shortly."

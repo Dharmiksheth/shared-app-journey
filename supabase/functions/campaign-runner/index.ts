@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.58.0";
+import { normalizePhone, placeTwilioCall } from "../_shared/twilioDial.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -72,6 +73,7 @@ serve(async (req) => {
     let dialed = 0;
     let queued = 0;
     let skipped = 0;
+    let lastError: string | null = null;
 
     for (const entry of pendingEntries ?? []) {
       const contact = entry.contacts as {
@@ -81,7 +83,7 @@ serve(async (req) => {
         first_name: string;
       } | null;
 
-      if (!contact || !contact.phone || contact.status === 'do_not_call') {
+      if (!contact || !normalizePhone(contact.phone) || contact.status !== 'active') {
         await supabase
           .from('campaign_contacts')
           .update({ status: 'skipped' })
@@ -106,38 +108,22 @@ serve(async (req) => {
       if (callErr || !callRecord) continue;
 
       if (twilioConfigured) {
-        const basicAuth = btoa(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`);
-        const twimlUrl = `${supabaseUrl}/functions/v1/twilio-twiml?callId=${callRecord.id}&agentId=${campaign.agent_id}`;
-        const twilioRes = await fetch(
-          `https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Calls.json`,
-          {
-            method: 'POST',
-            headers: {
-              'Authorization': `Basic ${basicAuth}`,
-              'Content-Type': 'application/x-www-form-urlencoded',
-            },
-            body: new URLSearchParams({
-              To: contact.phone,
-              From: TWILIO_PHONE_NUMBER!,
-              Url: twimlUrl,
-              StatusCallback: `${supabaseUrl}/functions/v1/webhook-handler`,
-              StatusCallbackEvent: 'initiated,ringing,answered,completed',
-              StatusCallbackMethod: 'POST',
-              Record: 'true',
-              RecordingStatusCallback: `${supabaseUrl}/functions/v1/webhook-handler`,
-              RecordingStatusCallbackMethod: 'POST'
-            }),
-          }
-        );
+        const result = await placeTwilioCall({
+          to: normalizePhone(contact.phone)!,
+          callId: callRecord.id,
+          agentId: campaign.agent_id,
+        });
 
-        if (twilioRes.ok) {
-          const twilioData = await twilioRes.json();
+        if (result.ok) {
           await supabase
             .from('calls')
             .update({
               status: 'in_progress',
-              twilio_call_sid: twilioData.sid,
-              started_at: new Date().toISOString()
+              twilio_call_sid: result.sid,
+              started_at: new Date().toISOString(),
+              notes: result.mode === 'minimal'
+                ? `Placed without status callbacks because Twilio rejected them: ${result.fallbackReason}`
+                : null,
             })
             .eq('id', callRecord.id);
 
@@ -148,10 +134,14 @@ serve(async (req) => {
 
           dialed++;
         } else {
+          lastError = result.error ?? 'Unknown Twilio error';
+          console.error('Twilio call failed:', lastError);
           await supabase
             .from('calls')
-            .update({ status: 'failed', outcome: 'failed' })
+            .update({ status: 'failed', outcome: 'failed', notes: lastError, ended_at: new Date().toISOString() })
             .eq('id', callRecord.id);
+          // The same Twilio/account problem will hit every other contact; stop instead of creating more failed calls.
+          break;
         }
       } else {
         queued++;
@@ -165,6 +155,7 @@ serve(async (req) => {
         dialed,
         queued,
         skipped,
+        lastError,
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

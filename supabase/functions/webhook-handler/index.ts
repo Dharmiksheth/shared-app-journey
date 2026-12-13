@@ -45,7 +45,8 @@ async function verifyTwilioSignature(
   const sortedEntries = Array.from(formParams.entries()).sort(([a], [b]) =>
     a < b ? -1 : a > b ? 1 : 0
   );
-  const payload = req.url + sortedEntries.map(([k, v]) => `${k}${v}`).join('');
+  const publicUrl = `${Deno.env.get('SUPABASE_URL')}/functions/v1/webhook-handler${new URL(req.url).search}`;
+  const payload = publicUrl + sortedEntries.map(([k, v]) => `${k}${v}`).join('');
 
   const key = await crypto.subtle.importKey(
     'raw',

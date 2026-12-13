@@ -80,6 +80,23 @@ export default function Campaigns() {
       });
       if (error) throw error;
 
+      if (data?.error) throw new Error(data.error);
+
+      if (data?.twilioConfigured && data.dialed === 0 && data.lastError) {
+        toast.error("Twilio could not place the call", { description: data.lastError, duration: 15000 });
+        loadCampaigns();
+        return;
+      }
+
+      if (data?.twilioConfigured && data.dialed === 0 && data.skipped > 0) {
+        toast.warning("No call was placed", {
+          description: `${data.skipped} contact(s) skipped: they must be Active with a valid phone number (with country code).`,
+          duration: 10000,
+        });
+        loadCampaigns();
+        return;
+      }
+
       if (data?.twilioConfigured) {
         toast.success(`Dialed ${data.dialed} contact(s)`, {
           description: data.skipped ? `${data.skipped} skipped (DNC or missing phone)` : undefined,
@@ -92,7 +109,9 @@ export default function Campaigns() {
       loadCampaigns();
     } catch (error) {
       console.error("Error running campaign dialer:", error);
-      toast.error("Failed to run campaign dialer");
+      toast.error("Failed to run campaign dialer", {
+        description: error instanceof Error ? error.message : undefined,
+      });
     } finally {
       setRunningCampaignId(null);
     }

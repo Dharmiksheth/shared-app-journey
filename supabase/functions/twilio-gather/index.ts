@@ -31,7 +31,7 @@ function resolveAiProvider(): { url: string; apiKey: string; model: string } {
     return {
       url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
       apiKey: geminiKey,
-      model: Deno.env.get('GEMINI_MODEL') || 'gemini-3.5-flash-lite',
+      model: Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash',
     };
   }
 
@@ -68,6 +68,28 @@ serve(async (req) => {
     );
 
     const contentStr = (speechResult as string) || (digits ? `DTMF: ${digits}` : '');
+    const silence = Number(url.searchParams.get('silence') || '0');
+    const gatherAction = (silent: number) =>
+      escapeXml(`${supabaseUrl}/functions/v1/twilio-gather?callId=${callId ?? ''}&agentId=${agentId ?? ''}&silence=${silent}`);
+
+    // Nobody spoke: ask once more, then say goodbye instead of looping forever on an empty reply.
+    if (!contentStr) {
+      const xml = silence >= 1
+        ? `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+    <Say voice="Polly.Danielle-Neural">I am not hearing anything, so I will let you go. Thank you for your time. Goodbye!</Say>
+    <Hangup/>
+</Response>`
+        : `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+    <Gather input="speech dtmf" method="POST" action="${gatherAction(silence + 1)}" speechTimeout="auto" timeout="6" actionOnEmptyResult="true" language="en-US">
+        <Say voice="Polly.Danielle-Neural">Sorry, I did not catch that. Could you say that again?</Say>
+    </Gather>
+    <Say voice="Polly.Danielle-Neural">Thank you for your time. Goodbye!</Say>
+    <Hangup/>
+</Response>`;
+      return new Response(xml, { headers: { ...corsHeaders, 'Content-Type': 'text/xml' } });
+    }
 
     if (callId && contentStr) {
       await supabase
@@ -149,40 +171,56 @@ IMPORTANT INSTRUCTIONS:
 KNOWLEDGE BASE:
 ${knowledgeBase || 'You are a general AI assistant helping with phone inquiries.'}`;
 
-    const userInput = (speechResult as string) || (digits ? `The user pressed ${digits}` : 'Hello');
-    const conversationMessages = [{ role: "system", content: systemPrompt }];
-
-    if (transcripts && transcripts.length > 0) {
-      transcripts.forEach(t => {
-        conversationMessages.push({
-          role: t.speaker === 'agent' ? 'assistant' : 'user',
-          content: t.content
-        });
-      });
-    }
-
-    conversationMessages.push({ role: "user", content: userInput });
-
-    const aiResponse = await fetch(aiProvider.url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${aiProvider.apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: aiProvider.model,
-        messages: conversationMessages,
-      }),
+    const conversationMessages: { role: string; content: string }[] = [{ role: "system", content: systemPrompt }];
+    // The caller's latest line was stored above, so the history already ends with it.
+    (transcripts ?? []).forEach((t) => {
+      conversationMessages.push({ role: t.speaker === 'agent' ? 'assistant' : 'user', content: t.content });
     });
-
-    if (!aiResponse.ok) {
-      const errorText = await aiResponse.text();
-      console.error('AI API error:', aiResponse.status, errorText);
-      throw new Error(`AI API error: ${aiResponse.status}`);
+    if (conversationMessages.length === 1 || conversationMessages[conversationMessages.length - 1].role !== 'user') {
+      conversationMessages.push({ role: 'user', content: contentStr });
+    }
+    // Opening line is spoken from the TwiML, not stored, so make sure the history starts with a caller turn.
+    if (conversationMessages[1]?.role === 'assistant') {
+      conversationMessages.splice(1, 0, { role: 'user', content: '(The call was answered.)' });
     }
 
-    const aiData = await aiResponse.json();
-    const aiText = aiData.choices?.[0]?.message?.content || "I understand. How else can I help you?";
+    const fallbackText =
+      personality?.fallback_response || "I'm sorry, I'm having a little trouble right now. Someone from our team will follow up with you.";
+
+    const askModel = async (model: string) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000); // Twilio gives webhooks about 15 seconds
+      try {
+        return await fetch(aiProvider.url, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${aiProvider.apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ model, messages: conversationMessages }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    let aiResponse: Response | null = null;
+    try {
+      aiResponse = await askModel(aiProvider.model);
+      // Wrong or retired model name: retry once with a model that exists.
+      if (!aiResponse.ok && [400, 404].includes(aiResponse.status) && aiProvider.model !== 'gemini-2.5-flash' && aiProvider.url.includes('generativelanguage')) {
+        console.error('AI model rejected, retrying with gemini-2.5-flash:', aiProvider.model, aiResponse.status);
+        aiResponse = await askModel('gemini-2.5-flash');
+      }
+    } catch (error) {
+      console.error('AI request failed or timed out:', error instanceof Error ? error.message : error);
+    }
+
+    let aiText = fallbackText;
+    if (aiResponse && aiResponse.ok) {
+      const aiData = await aiResponse.json();
+      aiText = (aiData.choices?.[0]?.message?.content || '').replace(/[*_#`]/g, '').replace(/\s+/g, ' ').trim() || "I understand. How else can I help you?";
+    } else if (aiResponse) {
+      console.error('AI API error:', aiResponse.status, (await aiResponse.text()).slice(0, 300));
+    }
 
     if (callId) {
       await supabase
@@ -196,7 +234,7 @@ ${knowledgeBase || 'You are a general AI assistant helping with phone inquiries.
     }
 
     const cleanText = escapeXml(aiText);
-    const actionUrl = `${supabaseUrl}/functions/v1/twilio-gather?callId=${callId ?? ''}&agentId=${agentId ?? ''}`;
+    const actionUrl = `${supabaseUrl}/functions/v1/twilio-gather?callId=${callId ?? ''}&agentId=${agentId ?? ''}&silence=0`;
     const actionUrlEscaped = escapeXml(actionUrl);
 
     const twiml = `<?xml version="1.0" encoding="UTF-8"?>
