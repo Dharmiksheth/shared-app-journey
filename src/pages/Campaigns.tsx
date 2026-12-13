@@ -46,6 +46,8 @@ export default function Campaigns() {
       await campaignAPI.update(campaignId, { status });
       toast.success(`Campaign updated to ${status}`);
       loadCampaigns();
+      // Starting or resuming a campaign dials its pending contacts straight away.
+      if (status === "active") await handleRunDialer(campaignId);
     } catch (error) {
       console.error("Error updating campaign status:", error);
       toast.error("Failed to update campaign status");

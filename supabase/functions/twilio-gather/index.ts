@@ -216,6 +216,7 @@ ${(knowledgeBase || 'No knowledge base was provided.').slice(0, 12000)}`;
     };
 
     let aiResponse: Response | null = null;
+    let aiError = '';
     try {
       aiResponse = await askModel(aiProvider.model, true);
       if (!aiResponse.ok && aiResponse.status === 400) {
@@ -228,7 +229,8 @@ ${(knowledgeBase || 'No knowledge base was provided.').slice(0, 12000)}`;
         aiResponse = await askModel('gemini-2.5-flash', true);
       }
     } catch (error) {
-      console.error('AI request failed or timed out:', error instanceof Error ? error.message : error);
+      aiError = `AI request failed or timed out: ${error instanceof Error ? error.message : String(error)}`;
+      console.error(aiError);
     }
 
     let aiText = fallbackText;
@@ -236,7 +238,12 @@ ${(knowledgeBase || 'No knowledge base was provided.').slice(0, 12000)}`;
       const aiData = await aiResponse.json();
       aiText = (aiData.choices?.[0]?.message?.content || '').replace(/[*_#`]/g, '').replace(/\s+/g, ' ').trim() || "I understand. How else can I help you?";
     } else if (aiResponse) {
-      console.error('AI API error:', aiResponse.status, (await aiResponse.text()).slice(0, 300));
+      aiError = `AI API error ${aiResponse.status} (${aiProvider.model}): ${(await aiResponse.text()).slice(0, 300)}`;
+      console.error(aiError);
+    }
+    // Make the reason visible in the app: Calls > notes.
+    if (aiError && callId) {
+      await supabase.from('calls').update({ notes: aiError.slice(0, 500) }).eq('id', callId);
     }
 
     if (callId) {

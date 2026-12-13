@@ -15,6 +15,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { agentAPI, contactAPI, campaignAPI, type Agent, type CampaignDetail, type Contact } from "@/lib/api";
 import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
 import { format } from "date-fns";
 
 interface CampaignCreateProps {
@@ -123,6 +124,7 @@ export default function CampaignCreate({ campaignId }: CampaignCreateProps = {})
     }
 
     setIsSaving(true);
+    let launchedCampaignId: string | null = null;
     try {
       const payload = {
         name: formData.name,
@@ -141,10 +143,26 @@ export default function CampaignCreate({ campaignId }: CampaignCreateProps = {})
         toast.success(launch ? "Campaign updated and launched!" : "Campaign updated successfully");
       } else {
         const campaign = await campaignAPI.create(payload);
+        launchedCampaignId = campaign?.id ?? null;
         if (formData.selectedContacts.length > 0 && campaign) {
           await campaignAPI.addContacts(campaign.id, formData.selectedContacts);
         }
         toast.success(launch ? "Campaign launched successfully!" : "Campaign saved as draft");
+      }
+
+      // Launch now (not scheduled): start dialing the campaign's contacts immediately.
+      if (launch && !(formData.scheduleType === 'scheduled' && date)) {
+        const id = isEditMode && campaignId ? campaignId : launchedCampaignId;
+        if (id) {
+          const { data, error } = await supabase.functions.invoke('campaign-runner', { body: { campaignId: id, limit: 10 } });
+          if (error || data?.error) {
+            toast.error("Campaign saved, but dialing failed", { description: data?.error || error?.message, duration: 15000 });
+          } else if (data?.lastError) {
+            toast.error("Twilio could not place the call", { description: data.lastError, duration: 15000 });
+          } else {
+            toast.success(`Dialing started: ${data?.dialed ?? 0} call(s) placed`);
+          }
+        }
       }
 
       navigate("/campaigns");
