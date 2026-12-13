@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.58.0";
+import { mapTwilioVoice } from "../_shared/voice.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -13,22 +14,6 @@ function escapeXml(value: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
-}
-
-function mapTwilioVoice(voiceId?: string): string {
-  switch (voiceId) {
-    case 'echo':
-    case 'onyx':
-      return 'Polly.Matthew-Neural';
-    case 'fable':
-      return 'Polly.Brian-Neural';
-    case 'nova':
-    case 'shimmer':
-      return 'Polly.Joanna-Neural';
-    case 'alloy':
-    default:
-      return 'Polly.Danielle-Neural';
-  }
 }
 
 serve(async (req) => {
@@ -52,7 +37,7 @@ serve(async (req) => {
     );
 
     let greeting = 'Hello! This is an AI assistant calling to assist you. How can I help you today?';
-    let twimlVoice = 'Polly.Danielle-Neural';
+    let twimlVoice = mapTwilioVoice();
 
     if (agentId) {
       const { data: agent } = await supabase

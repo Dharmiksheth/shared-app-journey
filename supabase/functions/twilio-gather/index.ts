@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.58.0";
+import { mapTwilioVoice } from "../_shared/voice.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -13,22 +14,6 @@ function escapeXml(value: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
-}
-
-function mapTwilioVoice(voiceId?: string): string {
-  switch (voiceId) {
-    case 'echo':
-    case 'onyx':
-      return 'Polly.Matthew-Neural';
-    case 'fable':
-      return 'Polly.Brian-Neural';
-    case 'nova':
-    case 'shimmer':
-      return 'Polly.Joanna-Neural';
-    case 'alloy':
-    default:
-      return 'Polly.Danielle-Neural';
-  }
 }
 
 function isOptOutPhrase(text: string): boolean {
@@ -68,7 +53,7 @@ serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
-  let voice = 'Polly.Danielle-Neural';
+  let voice = mapTwilioVoice();
   try {
     const url = new URL(req.url);
     const callId = url.searchParams.get('callId');
@@ -181,12 +166,14 @@ serve(async (req) => {
     const systemPrompt = `You are ${agentName}, an outbound phone agent. You are on a live phone call.
 
 RULES:
-1. Answer the caller's question directly, using only the KNOWLEDGE BASE below. State the company name and services exactly as written there.
-2. If the caller asks who you are or which company you are from, say your name (${agentName}) and the company name from the knowledge base.
-3. Keep every reply to 1-2 short spoken sentences. No lists, no markdown, no emojis.
-4. Never say this is a test call or a demo.
-5. Only if the answer is truly not in the knowledge base, say: "${personality?.fallback_response || "I will have someone follow up with you on that."}"
-6. Do not repeat your introduction. Move the conversation forward, and offer a scoping call when it fits.
+1. Reply to exactly what the caller just said or asked, in the first sentence. If they interrupted you or changed the topic, drop what you were saying and answer them.
+2. Answer any question the caller asks. Use the KNOWLEDGE BASE below first and state the company name and services exactly as written there. For general questions that the knowledge base does not cover, answer briefly and correctly from general knowledge, then steer back to how we can help them.
+3. If the caller asks who you are or which company you are from, say your name (${agentName}) and the company name from the knowledge base.
+4. Sound like a relaxed, friendly person on the phone: contractions, short sentences, plain words. 1-2 sentences per reply, 3 only when the question needs it. No lists, no markdown, no emojis, no repeating the caller's words back.
+5. Never say this is a test call or a demo. Never repeat your introduction.
+6. Do not invent prices, timelines, client names or guarantees. For those, say the team will share exact details after a short scoping call, and offer to book it.
+7. Use "${personality?.fallback_response || "I will have someone follow up with you on that."}" only when you cannot answer safely at all.
+8. End most replies with one short question that moves the conversation forward.
 
 ABOUT YOU: ${agent?.description || ''}
 
