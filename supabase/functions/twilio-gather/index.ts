@@ -15,6 +15,22 @@ function escapeXml(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
+function mapTwilioVoice(voiceId?: string): string {
+  switch (voiceId) {
+    case 'echo':
+    case 'onyx':
+      return 'Polly.Matthew-Neural';
+    case 'fable':
+      return 'Polly.Brian-Neural';
+    case 'nova':
+    case 'shimmer':
+      return 'Polly.Joanna-Neural';
+    case 'alloy':
+    default:
+      return 'Polly.Danielle-Neural';
+  }
+}
+
 function isOptOutPhrase(text: string): boolean {
   const normalized = text.trim().toLowerCase();
   return (
@@ -52,6 +68,7 @@ serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
+  let voice = 'Polly.Danielle-Neural';
   try {
     const url = new URL(req.url);
     const callId = url.searchParams.get('callId');
@@ -68,6 +85,15 @@ serve(async (req) => {
     );
 
     const contentStr = (speechResult as string) || (digits ? `DTMF: ${digits}` : '');
+    const { data: agent } = agentId
+      ? await supabase
+          .from('agents')
+          .select('knowledge_base, personality_settings, voice_settings, name, description')
+          .eq('id', agentId)
+          .single()
+      : { data: null };
+    // Same voice as the greeting in twilio-twiml, for every line of the call.
+    voice = mapTwilioVoice((agent?.voice_settings as { voice_id?: string } | null)?.voice_id);
     const silence = Number(url.searchParams.get('silence') || '0');
     const gatherAction = (silent: number) =>
       escapeXml(`${supabaseUrl}/functions/v1/twilio-gather?callId=${callId ?? ''}&agentId=${agentId ?? ''}&silence=${silent}`);
@@ -77,15 +103,15 @@ serve(async (req) => {
       const xml = silence >= 1
         ? `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-    <Say voice="Polly.Danielle-Neural">I am not hearing anything, so I will let you go. Thank you for your time. Goodbye!</Say>
+    <Say voice="${voice}">I am not hearing anything, so I will let you go. Thank you for your time. Goodbye!</Say>
     <Hangup/>
 </Response>`
         : `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
     <Gather input="speech dtmf" method="POST" action="${gatherAction(silence + 1)}" speechTimeout="auto" timeout="6" actionOnEmptyResult="true" language="en-US">
-        <Say voice="Polly.Danielle-Neural">Sorry, I did not catch that. Could you say that again?</Say>
+        <Say voice="${voice}">Sorry, I did not catch that. Could you say that again?</Say>
     </Gather>
-    <Say voice="Polly.Danielle-Neural">Thank you for your time. Goodbye!</Say>
+    <Say voice="${voice}">Thank you for your time. Goodbye!</Say>
     <Hangup/>
 </Response>`;
       return new Response(xml, { headers: { ...corsHeaders, 'Content-Type': 'text/xml' } });
@@ -130,7 +156,7 @@ serve(async (req) => {
 
       const optOutTwiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-    <Say voice="Polly.Danielle-Neural">Understood. I have removed your number from our calling list. Thank you and goodbye.</Say>
+    <Say voice="${voice}">Understood. I have removed your number from our calling list. Thank you and goodbye.</Say>
     <Hangup/>
 </Response>`;
 
@@ -138,14 +164,6 @@ serve(async (req) => {
         headers: { ...corsHeaders, 'Content-Type': 'text/xml' },
       });
     }
-
-    const { data: agent } = agentId
-      ? await supabase
-          .from('agents')
-          .select('knowledge_base, personality_settings, name')
-          .eq('id', agentId)
-          .single()
-      : { data: null };
 
     const { data: transcripts } = callId
       ? await supabase
@@ -159,17 +177,21 @@ serve(async (req) => {
 
     const knowledgeBase = agent?.knowledge_base || '';
     const personality = agent?.personality_settings as { fallback_response?: string } | null;
-    const systemPrompt = `You are ${agent?.name || 'an AI assistant'} conducting a phone call.
+    const agentName = agent?.name || 'an AI assistant';
+    const systemPrompt = `You are ${agentName}, an outbound phone agent. You are on a live phone call.
 
-IMPORTANT INSTRUCTIONS:
-1. Listen carefully to what the caller says and respond directly to their questions
-2. Use the knowledge base below to provide accurate, helpful answers
-3. Keep responses brief and conversational (2-3 sentences maximum)
-4. If you don't know something, say: "${personality?.fallback_response || "I will have someone follow up with you on that."}"
-5. Speak naturally as if having a real phone conversation
+RULES:
+1. Answer the caller's question directly, using only the KNOWLEDGE BASE below. State the company name and services exactly as written there.
+2. If the caller asks who you are or which company you are from, say your name (${agentName}) and the company name from the knowledge base.
+3. Keep every reply to 1-2 short spoken sentences. No lists, no markdown, no emojis.
+4. Never say this is a test call or a demo.
+5. Only if the answer is truly not in the knowledge base, say: "${personality?.fallback_response || "I will have someone follow up with you on that."}"
+6. Do not repeat your introduction. Move the conversation forward, and offer a scoping call when it fits.
+
+ABOUT YOU: ${agent?.description || ''}
 
 KNOWLEDGE BASE:
-${knowledgeBase || 'You are a general AI assistant helping with phone inquiries.'}`;
+${(knowledgeBase || 'No knowledge base was provided.').slice(0, 12000)}`;
 
     const conversationMessages: { role: string; content: string }[] = [{ role: "system", content: systemPrompt }];
     // The caller's latest line was stored above, so the history already ends with it.
@@ -187,14 +209,18 @@ ${knowledgeBase || 'You are a general AI assistant helping with phone inquiries.
     const fallbackText =
       personality?.fallback_response || "I'm sorry, I'm having a little trouble right now. Someone from our team will follow up with you.";
 
-    const askModel = async (model: string) => {
+    const isGemini = aiProvider.url.includes('generativelanguage');
+    const askModel = async (model: string, withReasoningOff: boolean) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 9000); // Twilio gives webhooks about 15 seconds
       try {
+        const body: Record<string, unknown> = { model, messages: conversationMessages, max_tokens: 250, temperature: 0.4 };
+        // Gemini 2.5 "thinks" before answering, which adds long pauses on a phone call. Turn it off.
+        if (isGemini && withReasoningOff) body.reasoning_effort = 'none';
         return await fetch(aiProvider.url, {
           method: "POST",
           headers: { Authorization: `Bearer ${aiProvider.apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model, messages: conversationMessages }),
+          body: JSON.stringify(body),
           signal: controller.signal,
         });
       } finally {
@@ -204,11 +230,15 @@ ${knowledgeBase || 'You are a general AI assistant helping with phone inquiries.
 
     let aiResponse: Response | null = null;
     try {
-      aiResponse = await askModel(aiProvider.model);
+      aiResponse = await askModel(aiProvider.model, true);
+      if (!aiResponse.ok && aiResponse.status === 400) {
+        console.error('AI 400, retrying without reasoning_effort:', (await aiResponse.text()).slice(0, 300));
+        aiResponse = await askModel(aiProvider.model, false);
+      }
       // Wrong or retired model name: retry once with a model that exists.
-      if (!aiResponse.ok && [400, 404].includes(aiResponse.status) && aiProvider.model !== 'gemini-2.5-flash' && aiProvider.url.includes('generativelanguage')) {
+      if (!aiResponse.ok && [400, 404].includes(aiResponse.status) && aiProvider.model !== 'gemini-2.5-flash' && isGemini) {
         console.error('AI model rejected, retrying with gemini-2.5-flash:', aiProvider.model, aiResponse.status);
-        aiResponse = await askModel('gemini-2.5-flash');
+        aiResponse = await askModel('gemini-2.5-flash', true);
       }
     } catch (error) {
       console.error('AI request failed or timed out:', error instanceof Error ? error.message : error);
@@ -239,11 +269,10 @@ ${knowledgeBase || 'You are a general AI assistant helping with phone inquiries.
 
     const twiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-    <Say voice="Polly.Danielle-Neural">${cleanText}</Say>
-    <Gather input="speech dtmf" method="POST" action="${actionUrlEscaped}" speechTimeout="auto" timeout="6" actionOnEmptyResult="true" language="en-US" hints="yes, no, help, information, stop">
-        <Say voice="Polly.Danielle-Neural">Is there anything else I can help you with?</Say>
+    <Gather input="speech dtmf" method="POST" action="${actionUrlEscaped}" speechTimeout="auto" timeout="6" actionOnEmptyResult="true" language="en-US" hints="yes, no, services, company, price, quote, email, stop">
+        <Say voice="${voice}">${cleanText}</Say>
     </Gather>
-    <Say voice="Polly.Danielle-Neural">Thank you for calling. Goodbye!</Say>
+    <Say voice="${voice}">Thank you for your time. Goodbye!</Say>
     <Hangup/>
 </Response>`;
 
@@ -259,7 +288,7 @@ ${knowledgeBase || 'You are a general AI assistant helping with phone inquiries.
 
     const errorTwiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-    <Say voice="Polly.Danielle-Neural">I apologize, there was an error processing your request. Please try again later. Goodbye.</Say>
+    <Say voice="${voice}">I apologize, there was an error processing your request. Please try again later. Goodbye.</Say>
     <Hangup/>
 </Response>`;
 
