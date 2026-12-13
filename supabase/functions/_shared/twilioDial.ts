@@ -73,7 +73,7 @@ export async function placeTwilioCall(opts: { to: string; callId: string; agentI
   }
 
   const twimlUrl = `${supabaseUrl}/functions/v1/twilio-twiml?callId=${encodeURIComponent(opts.callId)}&agentId=${encodeURIComponent(opts.agentId)}`;
-  const required = () => new URLSearchParams({ To: opts.to, From: from, Url: twimlUrl, Method: 'POST' });
+  const required = () => new URLSearchParams({ To: opts.to, From: from, Url: twimlUrl });
 
   // Attempt 1: with status callbacks. Each event is its own StatusCallbackEvent value (a comma-joined string is invalid).
   const full = required();
