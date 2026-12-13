@@ -1,4 +1,20 @@
 import { supabase } from "@/integrations/supabase/client";
+import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
+import type { AnalyticsRecord, Call, CallTranscript } from "@/lib/api";
+import { normalizeTranscriptSpeaker } from "@/lib/constants";
+
+export interface ConversationMessage {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+}
+
+export interface CallStatusUpdateData {
+  duration_seconds?: number;
+  outcome?: string;
+  lead_score?: number;
+  notes?: string;
+  user_id?: string;
+}
 
 // AI Conversation Integration
 export const aiConversationService = {
@@ -11,30 +27,34 @@ export const aiConversationService = {
         type: 'conversation'
       }
     });
-    
+
     if (response.error) {
       throw new Error(response.error.message);
     }
-    
+
     return response.data;
   },
 
-  async streamConversation(callId: string, agentId: string, messages: any[]) {
+  async streamConversation(callId: string, agentId: string, messages: ConversationMessage[]) {
     const CHAT_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/ai-conversation`;
-    
+    const { data: { session } } = await supabase.auth.getSession();
+    const authToken = session?.access_token ?? import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+
     const response = await fetch(CHAT_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+        'apikey': import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+        'Authorization': `Bearer ${authToken}`,
       },
       body: JSON.stringify({ callId, agentId, messages }),
     });
-    
+
     if (!response.ok || !response.body) {
-      throw new Error('Failed to start AI conversation stream');
+      const errText = await response.text().catch(() => '');
+      throw new Error(errText || 'Failed to start AI conversation stream');
     }
-    
+
     return response.body;
   }
 };
@@ -49,30 +69,35 @@ export const callMonitorService = {
         data: { user_id: userId }
       }
     });
-    
+
     if (error) throw new Error(error.message);
     return data;
   },
 
-  async addTranscript(callId: string, content: string, speaker: 'user' | 'agent', timestampOffset = 0) {
+  async addTranscript(
+    callId: string,
+    content: string,
+    speaker: 'user' | 'agent' | 'contact',
+    timestampOffset = 0
+  ) {
     const { data, error } = await supabase.functions.invoke('realtime-call-monitor', {
       body: {
         callId,
         action: 'add_transcript',
         data: {
           content,
-          speaker,
-          timestamp_offset: timestampOffset,
+          speaker: normalizeTranscriptSpeaker(speaker),
+          timestamp_offset: Math.max(0, Math.round(timestampOffset)),
           confidence_score: 0.95
         }
       }
     });
-    
+
     if (error) throw new Error(error.message);
     return data;
   },
 
-  async updateCallStatus(callId: string, status: string, data: any = {}) {
+  async updateCallStatus(callId: string, status: string, data: CallStatusUpdateData = {}) {
     const { data: result, error } = await supabase.functions.invoke('realtime-call-monitor', {
       body: {
         callId,
@@ -80,7 +105,7 @@ export const callMonitorService = {
         data: { status, ...data }
       }
     });
-    
+
     if (error) throw new Error(error.message);
     return result;
   },
@@ -93,7 +118,7 @@ export const callMonitorService = {
         data: { note, user_id: userId }
       }
     });
-    
+
     if (error) throw new Error(error.message);
     return data;
   },
@@ -106,7 +131,7 @@ export const callMonitorService = {
         data: { transfer_to: transferTo, user_id: userId }
       }
     });
-    
+
     if (error) throw new Error(error.message);
     return data;
   },
@@ -119,7 +144,7 @@ export const callMonitorService = {
         data: { reason, user_id: userId }
       }
     });
-    
+
     if (error) throw new Error(error.message);
     return data;
   }
@@ -131,7 +156,7 @@ export const textToSpeechService = {
     const { data, error } = await supabase.functions.invoke('text-to-speech', {
       body: { text, voice, format }
     });
-    
+
     if (error) throw new Error(error.message);
     return data;
   },
@@ -149,7 +174,7 @@ export const speechToTextService = {
     const { data, error } = await supabase.functions.invoke('speech-to-text', {
       body: { audio: audioBase64, format }
     });
-    
+
     if (error) throw new Error(error.message);
     return data;
   }
@@ -157,9 +182,12 @@ export const speechToTextService = {
 
 // Real-time subscriptions for live updates
 export const realtimeService = {
-  subscribeToCalls(userId: string, onUpdate: (payload: any) => void) {
+  subscribeToCalls(
+    userId: string,
+    onUpdate: (payload: RealtimePostgresChangesPayload<Call>) => void
+  ) {
     return supabase
-      .channel('calls-changes')
+      .channel(`calls-changes-${userId}`)
       .on(
         'postgres_changes',
         {
@@ -173,9 +201,12 @@ export const realtimeService = {
       .subscribe();
   },
 
-  subscribeToTranscripts(callId: string, onUpdate: (payload: any) => void) {
+  subscribeToTranscripts(
+    callId: string,
+    onUpdate: (payload: RealtimePostgresChangesPayload<CallTranscript>) => void
+  ) {
     return supabase
-      .channel('transcripts-changes')
+      .channel(`transcripts-changes-${callId}`)
       .on(
         'postgres_changes',
         {
@@ -189,9 +220,12 @@ export const realtimeService = {
       .subscribe();
   },
 
-  subscribeToAnalytics(userId: string, onUpdate: (payload: any) => void) {
+  subscribeToAnalytics(
+    userId: string,
+    onUpdate: (payload: RealtimePostgresChangesPayload<AnalyticsRecord>) => void
+  ) {
     return supabase
-      .channel('analytics-changes')
+      .channel(`analytics-changes-${userId}`)
       .on(
         'postgres_changes',
         {
@@ -206,31 +240,37 @@ export const realtimeService = {
   }
 };
 
-// CRM Integration placeholders (to be extended with specific CRM APIs)
+// CRM Integration helpers
 export const crmIntegrationService = {
-  async syncContact(contactId: string, crmData: any) {
-    // Placeholder for CRM sync functionality
-    console.log('CRM sync:', contactId, crmData);
-    // This would integrate with specific CRM APIs like Salesforce, HubSpot, etc.
+  async syncContact(contactId: string, crmData: Record<string, unknown>) {
+    const { data, error } = await supabase.functions.invoke('webhook-handler', {
+      body: {
+        source: 'crm',
+        event_type: 'contact.updated',
+        data: { contact_id: contactId, ...crmData }
+      }
+    });
+
+    if (error) throw new Error(error.message);
+    return data;
   },
 
   async updateLeadScore(contactId: string, score: number) {
-    // Update lead score in both local DB and CRM
+    const clampedScore = Math.max(0, Math.min(100, Math.round(score)));
     const { data, error } = await supabase
       .from('calls')
-      .update({ lead_score: score })
+      .update({ lead_score: clampedScore })
       .eq('contact_id', contactId)
       .select();
-    
+
     if (error) throw new Error(error.message);
     return data;
   }
 };
 
-// Calendar Integration placeholders
+// Calendar Integration helpers
 export const calendarIntegrationService = {
   async scheduleCall(contactId: string, agentId: string, scheduledTime: string, userId: string) {
-    // Placeholder for calendar integration
     const { data, error } = await supabase
       .from('calls')
       .insert({
@@ -241,7 +281,7 @@ export const calendarIntegrationService = {
         user_id: userId
       })
       .select();
-    
+
     if (error) throw new Error(error.message);
     return data;
   }

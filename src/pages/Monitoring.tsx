@@ -11,13 +11,14 @@ import { useRealtimeCall } from '@/hooks/useRealtimeCall';
 import { AIConversationPanel } from '@/components/integrations/AIConversationPanel';
 import { LiveTranscriptPanel } from '@/components/integrations/LiveTranscriptPanel';
 import { CallControlPanel } from '@/components/integrations/CallControlPanel';
-import { callAPI } from '@/lib/api';
+import { callAPI, type CallWithRelations } from '@/lib/api';
+import { isActiveCallStatus } from '@/lib/constants';
 
 export default function Monitoring() {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [activeCalls, setActiveCalls] = useState([]);
-  const [selectedCall, setSelectedCall] = useState(null);
+  const [activeCalls, setActiveCalls] = useState<CallWithRelations[]>([]);
+  const [selectedCall, setSelectedCall] = useState<CallWithRelations | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [monitoringDialog, setMonitoringDialog] = useState(false);
 
@@ -38,9 +39,7 @@ export default function Monitoring() {
       try {
         setIsLoading(true);
         const calls = await callAPI.getAll();
-        const activeCallsFiltered = calls.filter(call => 
-          ['in-progress', 'monitoring', 'connecting'].includes(call.status || '')
-        );
+        const activeCallsFiltered = calls.filter(call => isActiveCallStatus(call.status));
         setActiveCalls(activeCallsFiltered);
       } catch (error) {
         console.error('Failed to fetch active calls:', error);
@@ -59,7 +58,7 @@ export default function Monitoring() {
     return () => clearInterval(interval);
   }, [user, toast]);
 
-  const handleMonitorCall = async (call) => {
+  const handleMonitorCall = async (call: CallWithRelations) => {
     setSelectedCall(call);
     setMonitoringDialog(true);
     if (user) {
@@ -130,8 +129,14 @@ export default function Monitoring() {
                         <User className="h-6 w-6 text-primary" />
                       </div>
                       <div>
-                        <h3 className="font-semibold">Contact {call.contact_id}</h3>
-                        <p className="text-sm text-muted-foreground">Agent: {call.agent_id}</p>
+                        <h3 className="font-semibold">
+                          {call.contacts
+                            ? `${call.contacts.first_name} ${call.contacts.last_name ?? ''}`.trim()
+                            : `Contact ${call.contact_id}`}
+                        </h3>
+                        <p className="text-sm text-muted-foreground">
+                          Agent: {call.agents?.name || call.agent_id}
+                        </p>
                       </div>
                     </div>
                     <div className="flex items-center space-x-4">
@@ -176,8 +181,8 @@ export default function Monitoring() {
               />
               <CallControlPanel
                 callId={selectedCall.id}
-                callStatus={activeCall?.status || selectedCall.status}
-                duration={activeCall?.duration_seconds || selectedCall.duration_seconds}
+                callStatus={activeCall?.status || selectedCall.status || 'in_progress'}
+                duration={activeCall?.duration_seconds ?? selectedCall.duration_seconds ?? undefined}
                 onTransferCall={transferCall}
                 onTerminateCall={terminateCall}
                 onAddNote={addNote}

@@ -6,52 +6,76 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+function resolveAiProvider(): { url: string; apiKey: string; model: string } {
+  const geminiKey = Deno.env.get("GEMINI_API_KEY");
+  if (geminiKey) {
+    return {
+      url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      apiKey: geminiKey,
+      model: Deno.env.get("GEMINI_MODEL") || "gemini-3.5-flash-lite",
+    };
+  }
+
+  const openaiKey = Deno.env.get("OPENAI_API_KEY");
+  if (openaiKey) {
+    return {
+      url: "https://api.openai.com/v1/chat/completions",
+      apiKey: openaiKey,
+      model: "gpt-4o-mini",
+    };
+  }
+
+  throw new Error("Configure GEMINI_API_KEY or OPENAI_API_KEY in Supabase secrets");
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
 
   try {
-    const { messages, callId, agentId, type = "conversation" } = await req.json();
-    
-    const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-    if (!LOVABLE_API_KEY) {
-      throw new Error("LOVABLE_API_KEY is not configured");
+    const { messages, callId, agentId } = await req.json();
+
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return new Response(JSON.stringify({ error: "messages array is required" }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
-    // Get agent configuration for system prompt
+    const aiProvider = resolveAiProvider();
+
+    const authHeader = req.headers.get('Authorization');
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? ''
+      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+      authHeader ? { global: { headers: { Authorization: authHeader } } } : undefined
     );
 
-    const { data: agent } = await supabase
-      .from('agents')
-      .select('*')
-      .eq('id', agentId)
-      .single();
+    const { data: agent } = agentId
+      ? await supabase.from('agents').select('*').eq('id', agentId).single()
+      : { data: null };
 
     let systemPrompt = "You are a helpful AI calling agent for InfoTech companies. You conduct natural, professional phone conversations with prospects and customers.";
-    
+
     if (agent) {
-      systemPrompt = `You are ${agent.name}, an AI calling agent. ${agent.description || ''} 
-      
+      systemPrompt = `You are ${agent.name}, an AI calling agent. ${agent.description || ''}
+
       Personality settings: ${JSON.stringify(agent.personality_settings)}
-      
+
       Knowledge base: ${agent.knowledge_base || ''}
-      
+
       Conduct natural, professional conversations. Keep responses conversational and appropriate for phone calls.`;
     }
 
-    // Call Lovable AI Gateway
-    const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    const response = await fetch(aiProvider.url, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
+        Authorization: `Bearer ${aiProvider.apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "google/gemini-2.5-flash",
+        model: aiProvider.model,
         messages: [
           { role: "system", content: systemPrompt },
           ...messages,
@@ -67,26 +91,19 @@ serve(async (req) => {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
-      if (response.status === 402) {
-        return new Response(JSON.stringify({ error: "Payment required, please add funds to your Lovable AI workspace." }), {
-          status: 402,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
       const errorText = await response.text();
-      console.error("AI gateway error:", response.status, errorText);
-      return new Response(JSON.stringify({ error: "AI gateway error" }), {
+      console.error("AI provider error:", response.status, errorText);
+      return new Response(JSON.stringify({ error: "AI provider error" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    // Update call record with AI interaction
     if (callId) {
       await supabase
         .from('calls')
-        .update({ 
-          status: 'in-progress',
+        .update({
+          status: 'in_progress',
           started_at: new Date().toISOString()
         })
         .eq('id', callId);

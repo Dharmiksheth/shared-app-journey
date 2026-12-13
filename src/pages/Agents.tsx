@@ -10,23 +10,36 @@ import { Progress } from "@/components/ui/progress";
 import { Bot, Plus, Search, Filter, MoreVertical, Play, Edit, Trash2, Settings, Phone } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import { agentAPI } from "@/lib/api";
+import { agentAPI, type Agent } from "@/lib/api";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AIConversationPanel } from "@/components/integrations/AIConversationPanel";
 import { TestCallDialog } from "@/components/TestCallDialog";
+
+interface TestingAgent extends Agent {
+  testCallId: string;
+}
+
+interface VoiceSettings {
+  voice_id?: string;
+  language?: string;
+}
+
+interface PersonalitySettings {
+  tone?: number;
+}
 
 export default function Agents() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [agents, setAgents] = useState<any[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isTestOpen, setIsTestOpen] = useState(false);
-  const [testingAgent, setTestingAgent] = useState<any | null>(null);
+  const [testingAgent, setTestingAgent] = useState<TestingAgent | null>(null);
   const [isTestCallOpen, setIsTestCallOpen] = useState(false);
-  const [testCallAgent, setTestCallAgent] = useState<any | null>(null);
+  const [testCallAgent, setTestCallAgent] = useState<Agent | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -49,7 +62,7 @@ export default function Agents() {
 
   const handleDelete = async (agentId: string) => {
     if (!confirm("Are you sure you want to delete this agent?")) return;
-    
+
     try {
       await agentAPI.delete(agentId);
       toast.success("Agent deleted successfully");
@@ -60,12 +73,12 @@ export default function Agents() {
     }
   };
 
-  const openTest = (agent: any) => {
+  const openTest = (agent: Agent) => {
     setTestingAgent({ ...agent, testCallId: (crypto?.randomUUID ? crypto.randomUUID() : `${agent.id}-test`) });
     setIsTestOpen(true);
   };
 
-  const openTestCall = (agent: any) => {
+  const openTestCall = (agent: Agent) => {
     setTestCallAgent(agent);
     setIsTestCallOpen(true);
   };
@@ -171,7 +184,7 @@ export default function Agents() {
                       <Phone className="w-4 h-4 mr-2" />
                       Test Real Call
                     </DropdownMenuItem>
-                    <DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => navigate(`/agents/${agent.id}/edit`)}>
                       <Settings className="w-4 h-4 mr-2" />
                       Configure
                     </DropdownMenuItem>
@@ -189,11 +202,11 @@ export default function Agents() {
               {/* Voice and Language */}
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Voice:</span>
-                <span className="font-medium">{agent.voice_settings?.voice_id || "Not set"}</span>
+                <span className="font-medium">{(agent.voice_settings as VoiceSettings | null)?.voice_id || "Not set"}</span>
               </div>
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Language:</span>
-                <span className="font-medium">{agent.voice_settings?.language || "English"}</span>
+                <span className="font-medium">{(agent.voice_settings as VoiceSettings | null)?.language || "English"}</span>
               </div>
 
               {/* Agent Details */}
@@ -201,8 +214,8 @@ export default function Agents() {
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">Personality Tone</span>
                   <span className="font-medium">
-                    {agent.personality_settings?.tone < 33 ? 'Serious' : 
-                     agent.personality_settings?.tone > 66 ? 'Casual' : 'Professional'}
+                    {((agent.personality_settings as PersonalitySettings | null)?.tone ?? 50) < 33 ? 'Serious' :
+                     ((agent.personality_settings as PersonalitySettings | null)?.tone ?? 50) > 66 ? 'Casual' : 'Professional'}
                   </span>
                 </div>
                 

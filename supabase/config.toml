@@ -1,4 +1,4 @@
-project_id = "zpebbyrrdebynhkhrwrg"
+project_id = "khdqrpzksvikgixhsdlu"
 
 [api]
 enabled = true
@@ -51,3 +51,6 @@ verify_jwt = false
 
 [functions.twilio-gather]
 verify_jwt = false
+
+[functions.campaign-runner]
+verify_jwt = true

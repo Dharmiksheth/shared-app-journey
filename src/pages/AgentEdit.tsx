@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -49,20 +49,24 @@ export default function AgentEdit() {
     isActive: true
   });
 
-  useEffect(() => {
-    if (id && user) {
-      loadAgent();
-    }
-  }, [id, user]);
-
-  const loadAgent = async () => {
+  const loadAgent = useCallback(async () => {
     try {
       const agent = await agentAPI.getById(id!);
       if (agent) {
-        const voiceSettings = agent.voice_settings as Record<string, any> | null;
-        const personalitySettings = agent.personality_settings as Record<string, any> | null;
-        const conversationFlow = agent.conversation_flow as Record<string, any> | null;
-        
+        const voiceSettings = agent.voice_settings as { voice_id?: string; language?: string } | null;
+        const personalitySettings = agent.personality_settings as {
+          tone?: number;
+          formality?: number;
+          speaking_pace?: number;
+          first_message?: string;
+          fallback_response?: string;
+        } | null;
+        const conversationFlow = agent.conversation_flow as {
+          crm_integration?: boolean;
+          record_calls?: boolean;
+          generate_transcript?: boolean;
+        } | null;
+
         setFormData({
           name: agent.name || "",
           description: agent.description || "",
@@ -87,7 +91,13 @@ export default function AgentEdit() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [id, navigate]);
+
+  useEffect(() => {
+    if (id && user) {
+      loadAgent();
+    }
+  }, [id, user, loadAgent]);
 
   const handleSave = async () => {
     if (!formData.name) {

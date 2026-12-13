@@ -67,7 +67,7 @@ export function LiveTranscriptPanel({ transcripts, isLive = false }: LiveTranscr
                   className="flex gap-3 p-3 rounded-lg bg-muted/50"
                 >
                   <div className="flex-shrink-0 w-8 h-8 rounded-full bg-background flex items-center justify-center">
-                    {transcript.speaker === 'user' ? (
+                    {transcript.speaker !== 'agent' ? (
                       <User className="h-4 w-4" />
                     ) : (
                       <Mic className="h-4 w-4" />
@@ -77,7 +77,7 @@ export function LiveTranscriptPanel({ transcripts, isLive = false }: LiveTranscr
                     <div className="flex items-center justify-between mb-1">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium capitalize">
-                          {transcript.speaker}
+                          {transcript.speaker === 'agent' ? 'Agent' : 'Contact'}
                         </span>
                         <Badge 
                           variant={getConfidenceColor(transcript.confidence_score)}

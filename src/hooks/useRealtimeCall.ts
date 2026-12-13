@@ -1,36 +1,14 @@
-import { useState, useEffect, useCallback } from 'react';
-import { realtimeService, callMonitorService } from '@/lib/integrations';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { supabase } from '@/integrations/supabase/client';
+import { realtimeService, callMonitorService, type CallStatusUpdateData } from '@/lib/integrations';
+import type { Call, CallTranscript } from '@/lib/api';
 import { useToast } from '@/components/ui/use-toast';
 
-interface CallData {
-  id: string;
-  status: string;
-  started_at?: string;
-  ended_at?: string;
-  duration_seconds?: number;
-  contact_id: string;
-  agent_id: string;
-  campaign_id?: string;
-  outcome?: string;
-  lead_score?: number;
-  notes?: string;
-  recording_url?: string;
-}
-
-interface TranscriptData {
-  id: string;
-  call_id: string;
-  content: string;
-  speaker: string;
-  timestamp_offset: number;
-  confidence_score?: number;
-  created_at: string;
-}
-
 export function useRealtimeCall(callId?: string, userId?: string) {
-  const [activeCall, setActiveCall] = useState<CallData | null>(null);
-  const [transcripts, setTranscripts] = useState<TranscriptData[]>([]);
+  const [activeCall, setActiveCall] = useState<Call | null>(null);
+  const [transcripts, setTranscripts] = useState<CallTranscript[]>([]);
   const [isMonitoring, setIsMonitoring] = useState(false);
+  const monitoringStartedAtRef = useRef<number>(Date.now());
   const { toast } = useToast();
 
   // Subscribe to call updates
@@ -38,13 +16,10 @@ export function useRealtimeCall(callId?: string, userId?: string) {
     if (!userId) return;
 
     const channel = realtimeService.subscribeToCalls(userId, (payload) => {
-      console.log('Call update received:', payload);
-      
       if (payload.eventType === 'UPDATE' && payload.new.id === callId) {
         setActiveCall(payload.new);
-        
-        // Show status updates as toasts
-        if (payload.old.status !== payload.new.status) {
+
+        if (payload.old && 'status' in payload.old && payload.old.status !== payload.new.status) {
           toast({
             title: "Call Status Updated",
             description: `Call is now ${payload.new.status}`,
@@ -54,32 +29,36 @@ export function useRealtimeCall(callId?: string, userId?: string) {
     });
 
     return () => {
-      channel.unsubscribe();
+      supabase.removeChannel(channel);
     };
   }, [userId, callId, toast]);
 
   // Subscribe to transcript updates
   useEffect(() => {
-    if (!callId) return;
+    if (!callId) {
+      setTranscripts([]);
+      return;
+    }
 
     const channel = realtimeService.subscribeToTranscripts(callId, (payload) => {
-      console.log('Transcript update received:', payload);
-      
       if (payload.eventType === 'INSERT') {
-        setTranscripts(prev => [...prev, payload.new]);
+        setTranscripts(prev =>
+          prev.some(item => item.id === payload.new.id) ? prev : [...prev, payload.new]
+        );
       }
     });
 
     return () => {
-      channel.unsubscribe();
+      supabase.removeChannel(channel);
     };
   }, [callId]);
 
   const startMonitoring = useCallback(async (callIdToMonitor: string) => {
     if (!userId) return;
-    
+
     try {
       setIsMonitoring(true);
+      monitoringStartedAtRef.current = Date.now();
       await callMonitorService.startMonitoring(callIdToMonitor, userId);
       toast({
         title: "Monitoring Started",
@@ -96,24 +75,23 @@ export function useRealtimeCall(callId?: string, userId?: string) {
     }
   }, [userId, toast]);
 
-  const addTranscript = useCallback(async (content: string, speaker: 'user' | 'agent') => {
+  const addTranscript = useCallback(async (content: string, speaker: 'user' | 'agent' | 'contact') => {
     if (!callId) return;
-    
+
     try {
-      await callMonitorService.addTranscript(
-        callId, 
-        content, 
-        speaker, 
-        Date.now() / 1000
+      const offsetSeconds = Math.max(
+        0,
+        Math.round((Date.now() - monitoringStartedAtRef.current) / 1000)
       );
+      await callMonitorService.addTranscript(callId, content, speaker, offsetSeconds);
     } catch (error) {
       console.error('Failed to add transcript:', error);
     }
   }, [callId]);
 
-  const updateCallStatus = useCallback(async (status: string, additionalData: any = {}) => {
+  const updateCallStatus = useCallback(async (status: string, additionalData: CallStatusUpdateData = {}) => {
     if (!callId || !userId) return;
-    
+
     try {
       await callMonitorService.updateCallStatus(callId, status, {
         ...additionalData,
@@ -131,7 +109,7 @@ export function useRealtimeCall(callId?: string, userId?: string) {
 
   const addNote = useCallback(async (note: string) => {
     if (!callId || !userId) return;
-    
+
     try {
       await callMonitorService.addNote(callId, note, userId);
       toast({
@@ -150,7 +128,7 @@ export function useRealtimeCall(callId?: string, userId?: string) {
 
   const transferCall = useCallback(async (transferTo: string) => {
     if (!callId || !userId) return;
-    
+
     try {
       await callMonitorService.transferCall(callId, transferTo, userId);
       toast({
@@ -169,7 +147,7 @@ export function useRealtimeCall(callId?: string, userId?: string) {
 
   const terminateCall = useCallback(async (reason: string) => {
     if (!callId || !userId) return;
-    
+
     try {
       await callMonitorService.terminateCall(callId, reason, userId);
       setIsMonitoring(false);

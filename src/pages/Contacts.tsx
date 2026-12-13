@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -34,25 +34,31 @@ import {
   FileText
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { contactAPI, type Contact } from "@/lib/api";
+import { downloadTextFile, parseContactsCsv, toCsv } from "@/lib/csv";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 
-const statusColors = {
+const statusColors: Record<string, string> = {
   active: "bg-green-500/10 text-green-500",
   inactive: "bg-gray-500/10 text-gray-500",
-  blocked: "bg-red-500/10 text-red-500"
+  do_not_call: "bg-red-500/10 text-red-500"
 };
 
 export default function Contacts() {
   const { user } = useAuth();
-  const [contacts, setContacts] = useState<any[]>([]);
+  const [contacts, setContacts] = useState<Contact[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedContacts, setSelectedContacts] = useState<string[]>([]);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isAddContactOpen, setIsAddContactOpen] = useState(false);
-  const [selectedContact, setSelectedContact] = useState<any>(null);
+  const [editingContact, setEditingContact] = useState<Contact | null>(null);
+  const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
+  const [csvImportText, setCsvImportText] = useState("");
+  const [isImporting, setIsImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [newContact, setNewContact] = useState({
     first_name: "",
     last_name: "",
@@ -127,12 +133,152 @@ export default function Contacts() {
         .eq('id', contactId);
 
       if (error) throw error;
-      
+
       toast.success('Contact deleted successfully');
+      setSelectedContacts(prev => prev.filter(id => id !== contactId));
       loadContacts();
     } catch (error) {
       console.error('Error deleting contact:', error);
       toast.error('Failed to delete contact');
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedContacts.length === 0) return;
+    if (!confirm(`Delete ${selectedContacts.length} selected contact(s)?`)) return;
+
+    try {
+      const { error } = await supabase
+        .from('contacts')
+        .delete()
+        .in('id', selectedContacts);
+
+      if (error) throw error;
+      toast.success(`Deleted ${selectedContacts.length} contact(s)`);
+      setSelectedContacts([]);
+      loadContacts();
+    } catch (error) {
+      console.error('Error deleting contacts:', error);
+      toast.error('Failed to delete selected contacts');
+    }
+  };
+
+  const handleBulkMarkDnc = async () => {
+    if (selectedContacts.length === 0) return;
+
+    try {
+      const { error } = await supabase
+        .from('contacts')
+        .update({ status: 'do_not_call' })
+        .in('id', selectedContacts);
+
+      if (error) throw error;
+      toast.success(`Marked ${selectedContacts.length} contact(s) as Do Not Call`);
+      setSelectedContacts([]);
+      loadContacts();
+    } catch (error) {
+      console.error('Error updating contacts:', error);
+      toast.error('Failed to update selected contacts');
+    }
+  };
+
+  const handleExportContacts = (onlySelected = false) => {
+    const list = onlySelected
+      ? contacts.filter(c => selectedContacts.includes(c.id))
+      : filteredContacts;
+
+    if (list.length === 0) {
+      toast.error('No contacts to export');
+      return;
+    }
+
+    const csv = toCsv(
+      ['first_name', 'last_name', 'email', 'phone', 'company', 'title', 'segment', 'status', 'tags'],
+      list.map(c => [
+        c.first_name,
+        c.last_name ?? '',
+        c.email ?? '',
+        c.phone ?? '',
+        c.company ?? '',
+        c.title ?? '',
+        c.segment ?? '',
+        c.status ?? 'active',
+        (c.tags ?? []).join(';'),
+      ])
+    );
+    downloadTextFile('contacts-export.csv', csv);
+    toast.success(`Exported ${list.length} contact(s)`);
+  };
+
+  const handleDownloadTemplate = () => {
+    const template = toCsv(
+      ['first_name', 'last_name', 'email', 'phone', 'company', 'title', 'segment', 'tags'],
+      [['Alex', 'Morgan', 'alex@example.com', '+14155550100', 'Acme Corp', 'VP Sales', 'Enterprise', 'vip;outbound']]
+    );
+    downloadTextFile('contacts-template.csv', template);
+  };
+
+  const handleCsvFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setCsvImportText(text);
+  };
+
+  const handleImportContacts = async () => {
+    const parsed = parseContactsCsv(csvImportText);
+    if (parsed.length === 0) {
+      toast.error('No valid contact rows found in CSV');
+      return;
+    }
+
+    setIsImporting(true);
+    try {
+      await contactAPI.bulkImport(
+        parsed.map(c => ({
+          first_name: c.first_name,
+          last_name: c.last_name,
+          email: c.email,
+          phone: c.phone,
+          company: c.company,
+          title: c.title,
+          segment: c.segment,
+          tags: c.tags,
+          status: c.status,
+          custom_fields: {},
+        }))
+      );
+      toast.success(`Imported ${parsed.length} contact(s)`);
+      setCsvImportText('');
+      setIsImportOpen(false);
+      loadContacts();
+    } catch (error) {
+      console.error('Error importing contacts:', error);
+      toast.error('Failed to import contacts');
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
+  const handleUpdateContact = async () => {
+    if (!editingContact) return;
+    try {
+      await contactAPI.update(editingContact.id, {
+        first_name: editingContact.first_name,
+        last_name: editingContact.last_name,
+        email: editingContact.email,
+        phone: editingContact.phone,
+        company: editingContact.company,
+        title: editingContact.title,
+        segment: editingContact.segment,
+        status: editingContact.status,
+      });
+      toast.success('Contact updated');
+      setEditingContact(null);
+      loadContacts();
+    } catch (error) {
+      console.error('Error updating contact:', error);
+      toast.error('Failed to update contact');
     }
   };
 
@@ -186,7 +332,7 @@ export default function Contacts() {
             <Upload className="w-4 h-4 mr-2" />
             Import
           </Button>
-          <Button variant="outline">
+          <Button variant="outline" onClick={() => handleExportContacts(false)}>
             <Download className="w-4 h-4 mr-2" />
             Export
           </Button>
@@ -214,10 +360,9 @@ export default function Contacts() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Status</SelectItem>
-            <SelectItem value="new">New</SelectItem>
-            <SelectItem value="contacted">Contacted</SelectItem>
-            <SelectItem value="qualified">Qualified</SelectItem>
-            <SelectItem value="unqualified">Unqualified</SelectItem>
+            <SelectItem value="active">Active</SelectItem>
+            <SelectItem value="inactive">Inactive</SelectItem>
+            <SelectItem value="do_not_call">Do Not Call</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -229,19 +374,15 @@ export default function Contacts() {
             {selectedContacts.length} contact(s) selected
           </span>
           <div className="flex gap-2">
-            <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" onClick={handleBulkMarkDnc}>
               <Tag className="w-4 h-4 mr-2" />
-              Add Tags
+              Mark Do Not Call
             </Button>
-            <Button variant="outline" size="sm">
-              <Edit className="w-4 h-4 mr-2" />
-              Bulk Edit
-            </Button>
-            <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" onClick={() => handleExportContacts(true)}>
               <Download className="w-4 h-4 mr-2" />
               Export Selected
             </Button>
-            <Button variant="destructive" size="sm">
+            <Button variant="destructive" size="sm" onClick={handleBulkDelete}>
               <Trash2 className="w-4 h-4 mr-2" />
               Delete
             </Button>
@@ -338,7 +479,7 @@ export default function Contacts() {
                           <Eye className="w-4 h-4 mr-2" />
                           View Details
                         </DropdownMenuItem>
-                        <DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => setEditingContact(contact)}>
                           <Edit className="w-4 h-4 mr-2" />
                           Edit Contact
                         </DropdownMenuItem>
@@ -359,42 +500,123 @@ export default function Contacts() {
 
       {/* Import Dialog */}
       <Dialog open={isImportOpen} onOpenChange={setIsImportOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>Import Contacts</DialogTitle>
             <DialogDescription>
-              Upload a CSV file to import contacts into your database
+              Upload a CSV file or paste CSV rows to import contacts
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="border-2 border-dashed border-border rounded-lg p-8 text-center">
-              <Upload className="w-8 h-8 text-muted-foreground mx-auto mb-4" />
-              <p className="text-muted-foreground mb-2">
-                Drag and drop your CSV file here
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={handleCsvFileChange}
+            />
+            <div className="border-2 border-dashed border-border rounded-lg p-6 text-center">
+              <Upload className="w-7 h-7 text-muted-foreground mx-auto mb-2" />
+              <p className="text-sm text-muted-foreground mb-3">
+                Select a CSV file or paste CSV contents below
               </p>
-              <Button variant="outline">
-                Choose File
+              <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
+                Choose CSV File
               </Button>
             </div>
-            <div className="text-sm text-muted-foreground">
-              <p className="mb-2">CSV should include columns:</p>
-              <ul className="list-disc list-inside space-y-1">
-                <li>name, email, phone, company, position</li>
-                <li>location, source, tags (optional)</li>
-              </ul>
-            </div>
+            <Textarea
+              placeholder="first_name,last_name,email,phone,company,title,segment,tags"
+              rows={5}
+              value={csvImportText}
+              onChange={(e) => setCsvImportText(e.target.value)}
+            />
             <div className="flex gap-2">
-              <Button variant="outline" className="flex-1">
+              <Button variant="outline" className="flex-1" onClick={handleDownloadTemplate}>
                 <FileText className="w-4 h-4 mr-2" />
                 Download Template
               </Button>
-              <Button className="flex-1">
-                Import Contacts
+              <Button
+                className="flex-1"
+                onClick={handleImportContacts}
+                disabled={isImporting || !csvImportText.trim()}
+              >
+                {isImporting ? 'Importing...' : 'Import Contacts'}
               </Button>
             </div>
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Edit Contact Dialog */}
+      {editingContact && (
+        <Dialog open={!!editingContact} onOpenChange={() => setEditingContact(null)}>
+          <DialogContent className="max-w-xl">
+            <DialogHeader>
+              <DialogTitle>Edit Contact</DialogTitle>
+              <DialogDescription>Update contact details and call status</DialogDescription>
+            </DialogHeader>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>First Name</Label>
+                <Input
+                  value={editingContact.first_name}
+                  onChange={(e) => setEditingContact({ ...editingContact, first_name: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Last Name</Label>
+                <Input
+                  value={editingContact.last_name || ''}
+                  onChange={(e) => setEditingContact({ ...editingContact, last_name: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Email</Label>
+                <Input
+                  value={editingContact.email || ''}
+                  onChange={(e) => setEditingContact({ ...editingContact, email: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Phone</Label>
+                <Input
+                  value={editingContact.phone || ''}
+                  onChange={(e) => setEditingContact({ ...editingContact, phone: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Company</Label>
+                <Input
+                  value={editingContact.company || ''}
+                  onChange={(e) => setEditingContact({ ...editingContact, company: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Status</Label>
+                <Select
+                  value={editingContact.status || 'active'}
+                  onValueChange={(value) => setEditingContact({ ...editingContact, status: value })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="active">Active</SelectItem>
+                    <SelectItem value="inactive">Inactive</SelectItem>
+                    <SelectItem value="do_not_call">Do Not Call</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setEditingContact(null)}>
+                Cancel
+              </Button>
+              <Button onClick={handleUpdateContact}>Save Changes</Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* Add Contact Dialog */}
       <Dialog open={isAddContactOpen} onOpenChange={setIsAddContactOpen}>
@@ -501,20 +723,20 @@ export default function Contacts() {
                 <div className="w-10 h-10 bg-primary/10 rounded-full flex items-center justify-center">
                   <Users className="w-5 h-5 text-primary" />
                 </div>
-                {selectedContact.name}
+                {`${selectedContact.first_name} ${selectedContact.last_name ?? ''}`.trim()}
               </DialogTitle>
               <DialogDescription>
-                {selectedContact.position} at {selectedContact.company}
+                {[selectedContact.title, selectedContact.company].filter(Boolean).join(' at ') || 'Contact details'}
               </DialogDescription>
             </DialogHeader>
-            
+
             <Tabs defaultValue="overview">
               <TabsList className="grid w-full grid-cols-3">
                 <TabsTrigger value="overview">Overview</TabsTrigger>
                 <TabsTrigger value="activity">Activity</TabsTrigger>
                 <TabsTrigger value="notes">Notes & Tags</TabsTrigger>
               </TabsList>
-              
+
               <TabsContent value="overview" className="space-y-4">
                 <div className="grid grid-cols-2 gap-6">
                   <div className="space-y-4">
@@ -522,49 +744,51 @@ export default function Contacts() {
                     <div className="space-y-3">
                       <div className="flex items-center gap-3">
                         <Mail className="w-4 h-4 text-muted-foreground" />
-                        <span>{selectedContact.email}</span>
+                        <span>{selectedContact.email || '—'}</span>
                       </div>
                       <div className="flex items-center gap-3">
                         <Phone className="w-4 h-4 text-muted-foreground" />
-                        <span>{selectedContact.phone}</span>
+                        <span>{selectedContact.phone || '—'}</span>
                       </div>
                       <div className="flex items-center gap-3">
                         <Building className="w-4 h-4 text-muted-foreground" />
-                        <span>{selectedContact.company}</span>
+                        <span>{selectedContact.company || '—'}</span>
                       </div>
                       <div className="flex items-center gap-3">
                         <MapPin className="w-4 h-4 text-muted-foreground" />
-                        <span>{selectedContact.location}</span>
+                        <span>
+                          {((selectedContact.custom_fields as Record<string, unknown> | null)?.location as string) || '—'}
+                        </span>
                       </div>
                     </div>
                   </div>
-                  
+
                   <div className="space-y-4">
-                    <h4 className="font-medium">Status & Metrics</h4>
+                    <h4 className="font-medium">Status & Details</h4>
                     <div className="space-y-3">
                       <div className="flex justify-between">
                         <span className="text-muted-foreground">Status:</span>
-                        <Badge className={statusColors[selectedContact.status as keyof typeof statusColors]} variant="secondary">
-                          {selectedContact.status}
+                        <Badge className={statusColors[selectedContact.status ?? 'active'] ?? statusColors.active} variant="secondary">
+                          {(selectedContact.status ?? 'active').replace(/_/g, ' ')}
                         </Badge>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-muted-foreground">Source:</span>
-                        <span className="capitalize">{selectedContact.source}</span>
+                        <span className="text-muted-foreground">Segment:</span>
+                        <span className="capitalize">{selectedContact.segment || '—'}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-muted-foreground">Total Calls:</span>
-                        <span>{selectedContact.callsCount}</span>
+                        <span className="text-muted-foreground">Created:</span>
+                        <span>{new Date(selectedContact.created_at).toLocaleDateString()}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-muted-foreground">Last Contact:</span>
-                        <span>{selectedContact.lastContact}</span>
+                        <span className="text-muted-foreground">Last Updated:</span>
+                        <span>{new Date(selectedContact.updated_at).toLocaleDateString()}</span>
                       </div>
                     </div>
                   </div>
                 </div>
               </TabsContent>
-              
+
               <TabsContent value="activity" className="space-y-4">
                 <div className="space-y-4">
                   <h4 className="font-medium">Recent Activity</h4>
@@ -573,46 +797,40 @@ export default function Contacts() {
                       <div className="w-2 h-2 bg-green-500 rounded-full mt-2"></div>
                       <div className="flex-1">
                         <div className="flex justify-between">
-                          <span className="font-medium">Call Completed</span>
-                          <span className="text-sm text-muted-foreground">2024-01-15</span>
+                          <span className="font-medium">Contact Created</span>
+                          <span className="text-sm text-muted-foreground">
+                            {new Date(selectedContact.created_at).toLocaleDateString()}
+                          </span>
                         </div>
                         <p className="text-sm text-muted-foreground">
-                          Successful call - Interested in enterprise solution
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex gap-3 p-3 bg-accent rounded-lg">
-                      <div className="w-2 h-2 bg-blue-500 rounded-full mt-2"></div>
-                      <div className="flex-1">
-                        <div className="flex justify-between">
-                          <span className="font-medium">Email Sent</span>
-                          <span className="text-sm text-muted-foreground">2024-01-14</span>
-                        </div>
-                        <p className="text-sm text-muted-foreground">
-                          Follow-up email with product information
+                          Added to {selectedContact.segment || 'general'} segment
                         </p>
                       </div>
                     </div>
                   </div>
                 </div>
               </TabsContent>
-              
+
               <TabsContent value="notes" className="space-y-4">
                 <div className="space-y-4">
                   <div>
                     <h4 className="font-medium mb-2">Tags</h4>
-                    <div className="flex gap-2">
-                      {selectedContact.tags.map((tag: string) => (
-                        <Badge key={tag} variant="secondary">
-                          {tag}
-                        </Badge>
-                      ))}
+                    <div className="flex flex-wrap gap-2">
+                      {(selectedContact.tags ?? []).length > 0 ? (
+                        (selectedContact.tags ?? []).map((tag: string) => (
+                          <Badge key={tag} variant="secondary">
+                            {tag}
+                          </Badge>
+                        ))
+                      ) : (
+                        <span className="text-sm text-muted-foreground">No tags</span>
+                      )}
                     </div>
                   </div>
                   <div>
                     <h4 className="font-medium mb-2">Notes</h4>
                     <p className="text-sm text-muted-foreground">
-                      {selectedContact.notes}
+                      {((selectedContact.custom_fields as Record<string, unknown> | null)?.notes as string) || 'No notes recorded'}
                     </p>
                   </div>
                 </div>

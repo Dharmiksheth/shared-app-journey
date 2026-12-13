@@ -21,10 +21,10 @@ interface AIConversationPanelProps {
   onTranscriptUpdate?: (content: string, speaker: 'user' | 'agent') => void;
 }
 
-export function AIConversationPanel({ 
-  callId, 
-  agentId, 
-  onTranscriptUpdate 
+export function AIConversationPanel({
+  callId,
+  agentId,
+  onTranscriptUpdate
 }: AIConversationPanelProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState('');
@@ -58,6 +58,8 @@ export function AIConversationPanel({
     // Notify parent about user input
     onTranscriptUpdate?.(userMessage.content, 'user');
 
+    const assistantMessageId = `assistant-${Date.now()}`;
+
     try {
       const response = await aiConversationService.streamConversation(
         callId,
@@ -68,11 +70,9 @@ export function AIConversationPanel({
         }))
       );
 
-      // Process streaming response
       const reader = response.getReader();
       const decoder = new TextDecoder();
       let assistantContent = '';
-      let assistantMessageId = `assistant-${Date.now()}`;
 
       // Add empty assistant message that we'll update
       setMessages(prev => [...prev, {
@@ -82,55 +82,63 @@ export function AIConversationPanel({
         timestamp: new Date().toISOString(),
       }]);
 
+      const processLine = (rawLine: string): boolean => {
+        const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+        if (line.startsWith(':') || line.trim() === '') return false;
+        if (!line.startsWith('data: ')) return false;
+
+        const jsonStr = line.slice(6).trim();
+        if (jsonStr === '[DONE]') return true;
+
+        try {
+          const parsed = JSON.parse(jsonStr);
+          const content = parsed.choices?.[0]?.delta?.content;
+
+          if (typeof content === 'string' && content.length > 0) {
+            assistantContent += content;
+            setMessages(prev => prev.map(msg =>
+              msg.id === assistantMessageId
+                ? { ...msg, content: assistantContent }
+                : msg
+            ));
+          }
+        } catch {
+          // Ignore malformed or partial non-JSON SSE event lines
+        }
+        return false;
+      };
+
       try {
         let textBuffer = '';
-        
-        while (true) {
+        let streamDone = false;
+
+        while (!streamDone) {
           const { done, value } = await reader.read();
           if (done) break;
-          
+
           textBuffer += decoder.decode(value, { stream: true });
-          
-          // Process line by line
+
           let newlineIndex: number;
           while ((newlineIndex = textBuffer.indexOf('\n')) !== -1) {
-            let line = textBuffer.slice(0, newlineIndex);
+            const line = textBuffer.slice(0, newlineIndex);
             textBuffer = textBuffer.slice(newlineIndex + 1);
-            
-            if (line.endsWith('\r')) line = line.slice(0, -1);
-            if (line.startsWith(':') || line.trim() === '') continue;
-            if (!line.startsWith('data: ')) continue;
-            
-            const jsonStr = line.slice(6).trim();
-            if (jsonStr === '[DONE]') break;
-            
-            try {
-              const parsed = JSON.parse(jsonStr);
-              const content = parsed.choices?.[0]?.delta?.content;
-              
-              if (content) {
-                assistantContent += content;
-                
-                // Update the assistant message
-                setMessages(prev => prev.map(msg => 
-                  msg.id === assistantMessageId 
-                    ? { ...msg, content: assistantContent }
-                    : msg
-                ));
-              }
-            } catch (parseError) {
-              // Incomplete JSON, continue reading
-              textBuffer = line + '\n' + textBuffer;
+            if (processLine(line)) {
+              streamDone = true;
               break;
             }
           }
         }
-        
-        // Notify parent about assistant response
+
+        if (!streamDone && textBuffer.trim().length > 0) {
+          processLine(textBuffer);
+        }
+
         if (assistantContent) {
           onTranscriptUpdate?.(assistantContent, 'agent');
+        } else {
+          setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
         }
-        
+
       } catch (streamError) {
         console.error('Streaming error:', streamError);
         toast({
@@ -138,8 +146,11 @@ export function AIConversationPanel({
           description: "Failed to process AI response stream",
           variant: "destructive",
         });
+        if (!assistantContent) {
+          setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
+        }
       }
-      
+
     } catch (error) {
       console.error('AI conversation error:', error);
       toast({
@@ -147,9 +158,8 @@ export function AIConversationPanel({
         description: error instanceof Error ? error.message : "Failed to get AI response",
         variant: "destructive",
       });
-      
-      // Remove the empty assistant message on error
-      setMessages(prev => prev.filter(msg => msg.content !== ''));
+
+      setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId && msg.content !== ''));
     } finally {
       setIsLoading(false);
       setIsStreaming(false);
@@ -173,7 +183,7 @@ export function AIConversationPanel({
         </CardTitle>
       </CardHeader>
       <CardContent className="flex-1 flex flex-col p-0">
-        <ScrollArea 
+        <ScrollArea
           ref={scrollAreaRef}
           className="flex-1 px-6"
         >
@@ -191,8 +201,8 @@ export function AIConversationPanel({
                   }`}
                 >
                   <div className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center ${
-                    message.role === 'user' 
-                      ? 'bg-primary text-primary-foreground' 
+                    message.role === 'user'
+                      ? 'bg-primary text-primary-foreground'
                       : 'bg-muted'
                   }`}>
                     {message.role === 'user' ? (
@@ -218,7 +228,7 @@ export function AIConversationPanel({
             ))}
           </div>
         </ScrollArea>
-        
+
         <div className="p-4 border-t">
           <div className="flex gap-2">
             <Input
@@ -229,8 +239,8 @@ export function AIConversationPanel({
               disabled={isLoading}
               className="flex-1"
             />
-            <Button 
-              onClick={sendMessage} 
+            <Button
+              onClick={sendMessage}
               disabled={!inputValue.trim() || isLoading}
               size="icon"
             >

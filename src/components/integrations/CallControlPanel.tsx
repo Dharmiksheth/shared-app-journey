@@ -14,6 +14,7 @@ import {
   Volume2
 } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
+import { isActiveCallStatus } from '@/lib/constants';
 
 interface CallControlPanelProps {
   callId: string;
@@ -45,13 +46,12 @@ export function CallControlPanel({
   };
 
   const getStatusColor = (status: string) => {
+    if (isActiveCallStatus(status)) return 'default';
     switch (status) {
-      case 'in-progress':
-      case 'monitoring':
-        return 'default';
       case 'completed':
         return 'secondary';
       case 'failed':
+      case 'cancelled':
       case 'terminated':
         return 'destructive';
       case 'scheduled':
@@ -108,7 +108,7 @@ export function CallControlPanel({
     }
   };
 
-  const canControl = ['in-progress', 'monitoring'].includes(callStatus);
+  const canControl = isActiveCallStatus(callStatus);
 
   return (
     <Card className="h-full">
@@ -119,7 +119,7 @@ export function CallControlPanel({
             Call Controls
           </div>
           <Badge variant={getStatusColor(callStatus)}>
-            {callStatus.replace('-', ' ').toUpperCase()}
+            {callStatus.replace(/[_-]/g, ' ').toUpperCase()}
           </Badge>
         </CardTitle>
       </CardHeader>

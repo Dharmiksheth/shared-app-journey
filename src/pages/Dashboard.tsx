@@ -6,18 +6,37 @@ import { Progress } from "@/components/ui/progress";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from 'recharts';
 import { Phone, Users, Clock, Target, Play, UserPlus, FileText } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { apiService, callAPI, campaignAPI } from "@/lib/api";
+import {
+  apiService,
+  callAPI,
+  campaignAPI,
+  type CallWithRelations,
+  type CampaignWithRelations,
+  type DashboardMetrics,
+} from "@/lib/api";
+import { getLocalDayBounds, isActiveCallStatus } from "@/lib/constants";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+
+interface CampaignChartPoint {
+  name: string;
+  contacts: number;
+  status: string | null;
+}
+
+interface CallVolumePoint {
+  time: string;
+  calls: number;
+}
 
 export default function Dashboard() {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [metrics, setMetrics] = useState<any>(null);
-  const [activeCalls, setActiveCalls] = useState<any[]>([]);
-  const [upcomingCalls, setUpcomingCalls] = useState<any[]>([]);
-  const [campaignData, setCampaignData] = useState<any[]>([]);
-  const [callVolumeData, setCallVolumeData] = useState<any[]>([]);
+  const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
+  const [activeCalls, setActiveCalls] = useState<CallWithRelations[]>([]);
+  const [upcomingCalls, setUpcomingCalls] = useState<CallWithRelations[]>([]);
+  const [campaignData, setCampaignData] = useState<CampaignChartPoint[]>([]);
+  const [callVolumeData, setCallVolumeData] = useState<CallVolumePoint[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -33,47 +52,55 @@ export default function Dashboard() {
         callAPI.getAll(),
         campaignAPI.getAll()
       ]);
-      
+
       setMetrics(metricsData);
-      
+
       // Filter active calls
-      setActiveCalls(callsData.filter((call: any) => 
-        call.status === 'in-progress' || call.status === 'monitoring' || call.status === 'connecting'
-      ).slice(0, 5));
+      setActiveCalls(
+        callsData.filter((call) => isActiveCallStatus(call.status)).slice(0, 5)
+      );
 
       // Get scheduled/upcoming calls
-      setUpcomingCalls(callsData.filter((call: any) => 
-        call.status === 'scheduled' && call.scheduled_at
-      ).slice(0, 5));
+      setUpcomingCalls(
+        callsData
+          .filter((call) => call.status === 'scheduled' && call.scheduled_at)
+          .slice(0, 5)
+      );
 
       // Process campaign performance data
-      const campaignPerformance = campaignsData.map((campaign: any) => ({
-        name: campaign.name?.substring(0, 15) || 'Campaign',
-        contacts: campaign.campaign_contacts?.length || 0,
-        status: campaign.status
-      })).slice(0, 4);
+      const campaignPerformance = campaignsData
+        .map((campaign: CampaignWithRelations) => ({
+          name: campaign.name?.substring(0, 15) || 'Campaign',
+          contacts: campaign.campaign_contacts?.length || 0,
+          status: campaign.status
+        }))
+        .slice(0, 4);
       setCampaignData(campaignPerformance);
 
-      // Calculate call volume by hour from today's calls
-      const today = new Date().toISOString().split('T')[0];
-      const todayCalls = callsData.filter((call: any) => 
-        call.created_at && call.created_at.startsWith(today)
-      );
-      
+      // Calculate call volume by hour from today's local calls
+      const { startIso, endIso } = getLocalDayBounds();
+      const startMs = Date.parse(startIso);
+      const endMs = Date.parse(endIso);
+      const todayCalls = callsData.filter((call) => {
+        if (!call.created_at) return false;
+        const createdMs = Date.parse(call.created_at);
+        return createdMs >= startMs && createdMs < endMs;
+      });
+
       const hourlyData: Record<string, number> = {};
       for (let i = 9; i <= 17; i++) {
         const hour = i.toString().padStart(2, '0');
         hourlyData[`${hour}:00`] = 0;
       }
-      
-      todayCalls.forEach((call: any) => {
+
+      todayCalls.forEach((call) => {
         const hour = new Date(call.created_at).getHours();
         const hourKey = `${hour.toString().padStart(2, '0')}:00`;
         if (hourlyData[hourKey] !== undefined) {
           hourlyData[hourKey]++;
         }
       });
-      
+
       const volumeData = Object.entries(hourlyData).map(([time, calls]) => ({
         time,
         calls
@@ -207,16 +234,16 @@ export default function Dashboard() {
             ) : activeCalls.length === 0 ? (
               <div className="text-center py-4 text-muted-foreground">No active calls</div>
             ) : (
-              activeCalls.map((call: any) => (
+              activeCalls.map((call) => (
                 <div key={call.id} className="flex items-center justify-between p-3 border border-border rounded-lg hover:bg-accent/5 cursor-pointer" onClick={() => navigate('/monitoring')}>
                   <div className="flex-1">
                     <div className="font-medium text-foreground">
-                      {call.contacts ? `${call.contacts.first_name} ${call.contacts.last_name}` : `Call ${call.id.slice(0, 8)}`}
+                      {call.contacts ? `${call.contacts.first_name} ${call.contacts.last_name ?? ''}`.trim() : `Call ${call.id.slice(0, 8)}`}
                     </div>
                     <div className="text-sm text-muted-foreground">Agent: {call.agents?.name || 'Unknown'}</div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Badge variant={call.status === 'in-progress' ? 'default' : 'secondary'}>
+                    <Badge variant={isActiveCallStatus(call.status) ? 'default' : 'secondary'}>
                       {call.status}
                     </Badge>
                   </div>
@@ -259,7 +286,7 @@ export default function Dashboard() {
             {upcomingCalls.length === 0 ? (
               <div className="text-center py-4 text-muted-foreground">No upcoming calls scheduled</div>
             ) : (
-              upcomingCalls.map((call: any) => (
+              upcomingCalls.map((call) => (
                 <div key={call.id} className="flex items-center justify-between p-3 border border-border rounded-lg">
                   <div className="flex-1">
                     <div className="font-medium text-foreground">

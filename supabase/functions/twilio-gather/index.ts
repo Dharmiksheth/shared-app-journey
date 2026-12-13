@@ -6,11 +6,48 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function isOptOutPhrase(text: string): boolean {
+  const normalized = text.trim().toLowerCase();
+  return (
+    normalized === 'stop' ||
+    normalized.includes('do not call') ||
+    normalized.includes('unsubscribe') ||
+    normalized.includes('take me off your list')
+  );
+}
+
+function resolveAiProvider(): { url: string; apiKey: string; model: string } {
+  const geminiKey = Deno.env.get('GEMINI_API_KEY');
+  if (geminiKey) {
+    return {
+      url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+      apiKey: geminiKey,
+      model: Deno.env.get('GEMINI_MODEL') || 'gemini-3.5-flash-lite',
+    };
+  }
+
+  const openaiKey = Deno.env.get('OPENAI_API_KEY');
+  if (openaiKey) {
+    return {
+      url: 'https://api.openai.com/v1/chat/completions',
+      apiKey: openaiKey,
+      model: 'gpt-4o-mini',
+    };
+  }
+
+  throw new Error('Configure GEMINI_API_KEY or OPENAI_API_KEY in Supabase secrets');
+}
+
 serve(async (req) => {
-  console.log('=== Twilio Gather Request ===');
-  console.log('Method:', req.method);
-  console.log('URL:', req.url);
-  
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -21,83 +58,100 @@ serve(async (req) => {
     const agentId = url.searchParams.get('agentId');
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
 
-    console.log('Processing gather with params:', { callId, agentId, supabaseUrl });
-
     const formData = await req.formData();
     const speechResult = formData.get('SpeechResult');
     const digits = formData.get('Digits');
-    const confidence = formData.get('Confidence');
-
-    console.log('Speech/DTMF input received:', { callId, speechResult, digits, confidence, agentId });
 
     const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
+      supabaseUrl ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     );
 
-    // Save transcript (speech or DTMF)
-    if (callId) {
-      const contentStr = (speechResult as string) || (digits ? `DTMF: ${digits}` : '');
-      if (contentStr) {
+    const contentStr = (speechResult as string) || (digits ? `DTMF: ${digits}` : '');
+
+    if (callId && contentStr) {
+      await supabase
+        .from('call_transcripts')
+        .insert({
+          call_id: callId,
+          speaker: 'contact',
+          content: contentStr,
+          timestamp_offset: 0
+        });
+    }
+
+    if (contentStr && isOptOutPhrase(contentStr)) {
+      if (callId) {
+        const { data: callRecord } = await supabase
+          .from('calls')
+          .select('contact_id')
+          .eq('id', callId)
+          .single();
+
+        if (callRecord?.contact_id) {
+          await supabase
+            .from('contacts')
+            .update({ status: 'do_not_call' })
+            .eq('id', callRecord.contact_id);
+        }
+
         await supabase
-          .from('call_transcripts')
-          .insert({
-            call_id: callId,
-            speaker: 'user',
-            content: contentStr,
-            timestamp_offset: 0
-          });
+          .from('calls')
+          .update({
+            status: 'completed',
+            outcome: 'answered',
+            ended_at: new Date().toISOString(),
+            notes: 'Contact opted out during call (marked do_not_call)'
+          })
+          .eq('id', callId);
       }
+
+      const optOutTwiml = `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+    <Say voice="Polly.Danielle-Neural">Understood. I have removed your number from our calling list. Thank you and goodbye.</Say>
+    <Hangup/>
+</Response>`;
+
+      return new Response(optOutTwiml, {
+        headers: { ...corsHeaders, 'Content-Type': 'text/xml' },
+      });
     }
 
-    // Get agent configuration for better responses
-    const { data: agent } = await supabase
-      .from('agents')
-      .select('knowledge_base, personality_settings, name')
-      .eq('id', agentId)
-      .single();
+    const { data: agent } = agentId
+      ? await supabase
+          .from('agents')
+          .select('knowledge_base, personality_settings, name')
+          .eq('id', agentId)
+          .single()
+      : { data: null };
 
-    console.log('Agent data retrieved:', { hasAgent: !!agent, agentId });
+    const { data: transcripts } = callId
+      ? await supabase
+          .from('call_transcripts')
+          .select('speaker, content')
+          .eq('call_id', callId)
+          .order('created_at', { ascending: true })
+      : { data: null };
 
-    // Get conversation history for context
-    const { data: transcripts } = await supabase
-      .from('call_transcripts')
-      .select('speaker, content')
-      .eq('call_id', callId)
-      .order('created_at', { ascending: true });
+    const aiProvider = resolveAiProvider();
 
-    console.log('Conversation history retrieved:', { messageCount: transcripts?.length || 0 });
-
-    // Get AI response using Lovable AI
-    const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
-    if (!LOVABLE_API_KEY) {
-      throw new Error('LOVABLE_API_KEY not configured');
-    }
-
-    // Build enhanced system prompt with clear instructions
     const knowledgeBase = agent?.knowledge_base || '';
+    const personality = agent?.personality_settings as { fallback_response?: string } | null;
     const systemPrompt = `You are ${agent?.name || 'an AI assistant'} conducting a phone call.
 
 IMPORTANT INSTRUCTIONS:
 1. Listen carefully to what the caller says and respond directly to their questions
 2. Use the knowledge base below to provide accurate, helpful answers
 3. Keep responses brief and conversational (2-3 sentences maximum)
-4. If you don't know something, say so honestly
+4. If you don't know something, say: "${personality?.fallback_response || "I will have someone follow up with you on that."}"
 5. Speak naturally as if having a real phone conversation
 
 KNOWLEDGE BASE:
-${knowledgeBase || 'You are a general AI assistant helping with phone inquiries.'}
-
-Your goal is to understand the caller's needs and provide helpful, accurate information based on the knowledge base above.`;
+${knowledgeBase || 'You are a general AI assistant helping with phone inquiries.'}`;
 
     const userInput = (speechResult as string) || (digits ? `The user pressed ${digits}` : 'Hello');
+    const conversationMessages = [{ role: "system", content: systemPrompt }];
 
-    // Build conversation history for context
-    const conversationMessages = [
-      { role: "system", content: systemPrompt }
-    ];
-
-    // Add previous conversation context
     if (transcripts && transcripts.length > 0) {
       transcripts.forEach(t => {
         conversationMessages.push({
@@ -107,19 +161,16 @@ Your goal is to understand the caller's needs and provide helpful, accurate info
       });
     }
 
-    // Add current user input
     conversationMessages.push({ role: "user", content: userInput });
 
-    console.log('Calling AI with conversation history:', { messageCount: conversationMessages.length, userInput });
-
-    const aiResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    const aiResponse = await fetch(aiProvider.url, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
+        Authorization: `Bearer ${aiProvider.apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "google/gemini-2.5-flash",
+        model: aiProvider.model,
         messages: conversationMessages,
       }),
     });
@@ -133,9 +184,6 @@ Your goal is to understand the caller's needs and provide helpful, accurate info
     const aiData = await aiResponse.json();
     const aiText = aiData.choices?.[0]?.message?.content || "I understand. How else can I help you?";
 
-    console.log('AI response received:', { textLength: aiText.length });
-
-    // Save AI transcript
     if (callId) {
       await supabase
         .from('call_transcripts')
@@ -147,49 +195,40 @@ Your goal is to understand the caller's needs and provide helpful, accurate info
         });
     }
 
+    const cleanText = escapeXml(aiText);
+    const actionUrl = `${supabaseUrl}/functions/v1/twilio-gather?callId=${callId ?? ''}&agentId=${agentId ?? ''}`;
+    const actionUrlEscaped = escapeXml(actionUrl);
 
-    console.log('Generating TwiML response');
-
-    // Generate TwiML response with better speech handling
-    const cleanText = aiText.replace(/&/g, 'and').replace(/</g, '').replace(/>/g, '').replace(/"/g, '');
-    const actionUrl = `${supabaseUrl}/functions/v1/twilio-gather?callId=${callId}&agentId=${agentId}`;
-    const actionUrlEscaped = actionUrl.replace(/&/g, '&amp;');
     const twiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-    <Say voice="alice">${cleanText}</Say>
-    <Gather input="speech dtmf" method="POST" action="${actionUrlEscaped}" speechTimeout="auto" timeout="6" actionOnEmptyResult="true" language="en-US" hints="yes, no, help, information">
-        <Say voice="alice">Is there anything else I can help you with?</Say>
+    <Say voice="Polly.Danielle-Neural">${cleanText}</Say>
+    <Gather input="speech dtmf" method="POST" action="${actionUrlEscaped}" speechTimeout="auto" timeout="6" actionOnEmptyResult="true" language="en-US" hints="yes, no, help, information, stop">
+        <Say voice="Polly.Danielle-Neural">Is there anything else I can help you with?</Say>
     </Gather>
-    <Say voice="alice">Thank you for calling. Goodbye!</Say>
+    <Say voice="Polly.Danielle-Neural">Thank you for calling. Goodbye!</Say>
     <Hangup/>
 </Response>`;
 
-    console.log('TwiML generated successfully');
-
     return new Response(twiml, {
-      headers: { 
-        ...corsHeaders, 
-        'Content-Type': 'text/xml' 
+      headers: {
+        ...corsHeaders,
+        'Content-Type': 'text/xml'
       },
     });
 
   } catch (error) {
-    console.error("=== Gather processing error ===");
-    console.error("Error:", error);
-    if (error instanceof Error) {
-      console.error("Error details:", error.message, error.stack);
-    }
-    
+    console.error("Gather processing error:", error);
+
     const errorTwiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-    <Say voice="alice">I apologize, there was an error processing your request. Please try again later. Goodbye.</Say>
+    <Say voice="Polly.Danielle-Neural">I apologize, there was an error processing your request. Please try again later. Goodbye.</Say>
     <Hangup/>
 </Response>`;
-    
+
     return new Response(errorTwiml, {
-      headers: { 
-        ...corsHeaders, 
-        'Content-Type': 'text/xml' 
+      headers: {
+        ...corsHeaders,
+        'Content-Type': 'text/xml'
       },
     });
   }

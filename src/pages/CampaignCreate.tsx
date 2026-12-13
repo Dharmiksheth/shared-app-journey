@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -13,19 +13,24 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ArrowLeft, Calendar as CalendarIcon, Users, Target, Clock, Save, Play, Loader2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import { agentAPI, contactAPI, campaignAPI } from "@/lib/api";
+import { agentAPI, contactAPI, campaignAPI, type Agent, type CampaignDetail, type Contact } from "@/lib/api";
 import { toast } from "sonner";
 import { format } from "date-fns";
 
-export default function CampaignCreate() {
+interface CampaignCreateProps {
+  campaignId?: string;
+}
+
+export default function CampaignCreate({ campaignId }: CampaignCreateProps = {}) {
+  const isEditMode = Boolean(campaignId);
   const navigate = useNavigate();
   const { user } = useAuth();
   const [currentTab, setCurrentTab] = useState("basic");
   const [date, setDate] = useState<Date>();
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
-  const [agents, setAgents] = useState<any[]>([]);
-  const [contacts, setContacts] = useState<any[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [contacts, setContacts] = useState<Contact[]>([]);
   const [formData, setFormData] = useState({
     name: "",
     description: "",
@@ -50,27 +55,62 @@ export default function CampaignCreate() {
     }
   });
 
+  const loadData = useCallback(async () => {
+    try {
+      const [agentsData, contactsData, existingCampaign] = await Promise.all([
+        agentAPI.getAll(),
+        contactAPI.getAll(),
+        campaignId ? campaignAPI.getById(campaignId) : Promise.resolve<CampaignDetail | null>(null),
+      ]);
+      setAgents(agentsData || []);
+      setContacts(contactsData || []);
+
+      if (existingCampaign) {
+        const successCriteria = existingCampaign.success_criteria as {
+          criteria?: string;
+          maxAttempts?: number;
+        } | null;
+        const compliance = existingCampaign.compliance_settings as {
+          respectDnc?: boolean;
+          optOutKeyword?: string;
+          recordingConsent?: boolean;
+        } | null;
+
+        if (existingCampaign.scheduled_start) {
+          setDate(new Date(existingCampaign.scheduled_start));
+        }
+
+        setFormData(prev => ({
+          ...prev,
+          name: existingCampaign.name || "",
+          description: existingCampaign.description || "",
+          agent: existingCampaign.agent_id || "",
+          selectedContacts: existingCampaign.campaign_contacts
+            ?.map(cc => cc.contacts?.id)
+            .filter((id): id is string => Boolean(id)) || [],
+          scheduleType: existingCampaign.scheduled_start ? "scheduled" : "immediate",
+          successCriteria: successCriteria?.criteria || "",
+          maxAttempts: successCriteria?.maxAttempts ?? 3,
+          complianceSettings: {
+            respectDnc: compliance?.respectDnc ?? true,
+            optOutKeyword: compliance?.optOutKeyword ?? "STOP",
+            recordingConsent: compliance?.recordingConsent ?? true,
+          },
+        }));
+      }
+    } catch (error) {
+      console.error("Error loading data:", error);
+      toast.error("Failed to load campaign data");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [campaignId]);
+
   useEffect(() => {
     if (user) {
       loadData();
     }
-  }, [user]);
-
-  const loadData = async () => {
-    try {
-      const [agentsData, contactsData] = await Promise.all([
-        agentAPI.getAll(),
-        contactAPI.getAll()
-      ]);
-      setAgents(agentsData || []);
-      setContacts(contactsData || []);
-    } catch (error) {
-      console.error("Error loading data:", error);
-      toast.error("Failed to load agents and contacts");
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  }, [user, loadData]);
 
   const handleSave = async (launch = false) => {
     if (!formData.name) {
@@ -84,23 +124,29 @@ export default function CampaignCreate() {
 
     setIsSaving(true);
     try {
-      const campaign = await campaignAPI.create({
+      const payload = {
         name: formData.name,
         description: formData.description,
         agent_id: formData.agent,
         status: launch ? 'active' : 'draft',
         scheduled_start: formData.scheduleType === 'scheduled' && date ? date.toISOString() : null,
-        scheduled_end: null,
+        scheduled_end: null as string | null,
         success_criteria: { criteria: formData.successCriteria, maxAttempts: formData.maxAttempts },
         compliance_settings: formData.complianceSettings
-      });
+      };
 
-      // Add selected contacts to campaign
-      if (formData.selectedContacts.length > 0 && campaign) {
-        await campaignAPI.addContacts(campaign.id, formData.selectedContacts);
+      if (isEditMode && campaignId) {
+        await campaignAPI.update(campaignId, payload);
+        await campaignAPI.syncContacts(campaignId, formData.selectedContacts);
+        toast.success(launch ? "Campaign updated and launched!" : "Campaign updated successfully");
+      } else {
+        const campaign = await campaignAPI.create(payload);
+        if (formData.selectedContacts.length > 0 && campaign) {
+          await campaignAPI.addContacts(campaign.id, formData.selectedContacts);
+        }
+        toast.success(launch ? "Campaign launched successfully!" : "Campaign saved as draft");
       }
 
-      toast.success(launch ? "Campaign launched successfully!" : "Campaign saved as draft");
       navigate("/campaigns");
     } catch (error) {
       console.error("Error saving campaign:", error);
@@ -137,8 +183,12 @@ export default function CampaignCreate() {
           <ArrowLeft className="w-4 h-4" />
         </Button>
         <div className="flex-1">
-          <h1 className="text-3xl font-bold text-foreground">Create Campaign</h1>
-          <p className="text-muted-foreground">Set up your calling campaign</p>
+          <h1 className="text-3xl font-bold text-foreground">
+            {isEditMode ? "Edit Campaign" : "Create Campaign"}
+          </h1>
+          <p className="text-muted-foreground">
+            {isEditMode ? "Update your calling campaign" : "Set up your calling campaign"}
+          </p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => handleSave(false)} disabled={isSaving}>

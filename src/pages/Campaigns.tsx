@@ -6,10 +6,11 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
-import { Plus, Search, Filter, MoreVertical, Play, Pause, Edit, Copy, Trash2, Calendar, Users, Target } from "lucide-react";
+import { Plus, Search, Filter, MoreVertical, Play, Pause, Edit, Copy, Trash2, Calendar, Target, PhoneCall } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import { campaignAPI, callAPI } from "@/lib/api";
+import { supabase } from "@/integrations/supabase/client";
+import { campaignAPI, type CampaignWithRelations } from "@/lib/api";
 import { toast } from "sonner";
 
 export default function Campaigns() {
@@ -17,8 +18,9 @@ export default function Campaigns() {
   const { user } = useAuth();
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [campaigns, setCampaigns] = useState<any[]>([]);
+  const [campaigns, setCampaigns] = useState<CampaignWithRelations[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [runningCampaignId, setRunningCampaignId] = useState<string | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -39,9 +41,66 @@ export default function Campaigns() {
     }
   };
 
+  const handleStatusChange = async (campaignId: string, status: string) => {
+    try {
+      await campaignAPI.update(campaignId, { status });
+      toast.success(`Campaign updated to ${status}`);
+      loadCampaigns();
+    } catch (error) {
+      console.error("Error updating campaign status:", error);
+      toast.error("Failed to update campaign status");
+    }
+  };
+
+  const handleDuplicate = async (campaign: CampaignWithRelations) => {
+    try {
+      await campaignAPI.create({
+        name: `${campaign.name} (Copy)`,
+        description: campaign.description,
+        agent_id: campaign.agent_id,
+        status: 'draft',
+        scheduled_start: campaign.scheduled_start,
+        scheduled_end: campaign.scheduled_end,
+        success_criteria: campaign.success_criteria,
+        compliance_settings: campaign.compliance_settings,
+      });
+      toast.success("Campaign duplicated as draft");
+      loadCampaigns();
+    } catch (error) {
+      console.error("Error duplicating campaign:", error);
+      toast.error("Failed to duplicate campaign");
+    }
+  };
+
+  const handleRunDialer = async (campaignId: string) => {
+    try {
+      setRunningCampaignId(campaignId);
+      const { data, error } = await supabase.functions.invoke('campaign-runner', {
+        body: { campaignId, limit: 10 },
+      });
+      if (error) throw error;
+
+      if (data?.twilioConfigured) {
+        toast.success(`Dialed ${data.dialed} contact(s)`, {
+          description: data.skipped ? `${data.skipped} skipped (DNC or missing phone)` : undefined,
+        });
+      } else {
+        toast.info(`Queued ${data?.queued ?? 0} call(s)`, {
+          description: "Configure Twilio secrets in Supabase Edge Functions to place live calls.",
+        });
+      }
+      loadCampaigns();
+    } catch (error) {
+      console.error("Error running campaign dialer:", error);
+      toast.error("Failed to run campaign dialer");
+    } finally {
+      setRunningCampaignId(null);
+    }
+  };
+
   const handleDelete = async (campaignId: string) => {
     if (!confirm("Are you sure you want to delete this campaign?")) return;
-    
+
     try {
       await campaignAPI.delete(campaignId);
       toast.success("Campaign deleted successfully");
@@ -53,8 +112,9 @@ export default function Campaigns() {
   };
 
   const filteredCampaigns = campaigns.filter(campaign => {
-    const matchesSearch = campaign.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         campaign.description.toLowerCase().includes(searchTerm.toLowerCase());
+    const query = searchTerm.toLowerCase();
+    const matchesSearch = (campaign.name || "").toLowerCase().includes(query) ||
+                         (campaign.description || "").toLowerCase().includes(query);
     const matchesStatus = statusFilter === "all" || campaign.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
@@ -119,10 +179,11 @@ export default function Campaigns() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Status</SelectItem>
+            <SelectItem value="draft">Draft</SelectItem>
             <SelectItem value="active">Active</SelectItem>
             <SelectItem value="paused">Paused</SelectItem>
             <SelectItem value="completed">Completed</SelectItem>
-            <SelectItem value="scheduled">Scheduled</SelectItem>
+            <SelectItem value="archived">Archived</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -154,17 +215,17 @@ export default function Campaigns() {
                       <Edit className="w-4 h-4 mr-2" />
                       Edit Campaign
                     </DropdownMenuItem>
-                    <DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => handleDuplicate(campaign)}>
                       <Copy className="w-4 h-4 mr-2" />
                       Duplicate
                     </DropdownMenuItem>
                     {campaign.status === "active" ? (
-                      <DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => handleStatusChange(campaign.id, "paused")}>
                         <Pause className="w-4 h-4 mr-2" />
                         Pause Campaign
                       </DropdownMenuItem>
                     ) : campaign.status === "paused" ? (
-                      <DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => handleStatusChange(campaign.id, "active")}>
                         <Play className="w-4 h-4 mr-2" />
                         Resume Campaign
                       </DropdownMenuItem>
@@ -193,10 +254,20 @@ export default function Campaigns() {
 
               {/* Progress */}
               <div className="space-y-2">
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Status</span>
-                  <span className="font-medium capitalize">{campaign.status}</span>
-                </div>
+                {(() => {
+                  const total = campaign.campaign_contacts?.length || 0;
+                  const done = campaign.campaign_contacts?.filter(cc => cc.status !== 'pending').length || 0;
+                  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+                  return (
+                    <>
+                      <div className="flex justify-between text-sm">
+                        <span className="text-muted-foreground">Dial Progress</span>
+                        <span className="font-medium">{done}/{total} ({pct}%)</span>
+                      </div>
+                      <Progress value={pct} className="h-1.5" />
+                    </>
+                  );
+                })()}
               </div>
 
               {/* Stats Grid */}
@@ -240,19 +311,31 @@ export default function Campaigns() {
                   Edit
                 </Button>
                 {campaign.status === "active" ? (
-                  <Button variant="outline" size="sm" className="flex-1">
-                    <Pause className="w-4 h-4 mr-1" />
-                    Pause
-                  </Button>
+                  <>
+                    <Button
+                      variant="default"
+                      size="sm"
+                      className="flex-1"
+                      disabled={runningCampaignId === campaign.id}
+                      onClick={() => handleRunDialer(campaign.id)}
+                    >
+                      <PhoneCall className="w-4 h-4 mr-1" />
+                      {runningCampaignId === campaign.id ? "Dialing..." : "Dial Pending"}
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => handleStatusChange(campaign.id, "paused")}>
+                      <Pause className="w-4 h-4 mr-1" />
+                      Pause
+                    </Button>
+                  </>
                 ) : campaign.status === "paused" ? (
-                  <Button variant="outline" size="sm" className="flex-1">
+                  <Button variant="outline" size="sm" className="flex-1" onClick={() => handleStatusChange(campaign.id, "active")}>
                     <Play className="w-4 h-4 mr-1" />
                     Resume
                   </Button>
-                ) : campaign.status === "scheduled" ? (
-                  <Button variant="outline" size="sm" className="flex-1">
+                ) : campaign.status === "draft" ? (
+                  <Button variant="outline" size="sm" className="flex-1" onClick={() => handleStatusChange(campaign.id, "active")}>
                     <Play className="w-4 h-4 mr-1" />
-                    Start Now
+                    Launch
                   </Button>
                 ) : null}
               </div>

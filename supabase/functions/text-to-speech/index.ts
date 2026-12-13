@@ -42,11 +42,15 @@ serve(async (req) => {
       throw new Error(error.error?.message || 'Failed to generate speech');
     }
 
-    // Convert audio buffer to base64
+    // Convert audio buffer to base64 safely in chunks to avoid call stack overflow
     const arrayBuffer = await response.arrayBuffer();
-    const base64Audio = btoa(
-      String.fromCharCode(...new Uint8Array(arrayBuffer))
-    );
+    const bytes = new Uint8Array(arrayBuffer);
+    const chunkSize = 0x8000;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    const base64Audio = btoa(binary);
 
     return new Response(
       JSON.stringify({ 

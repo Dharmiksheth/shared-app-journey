@@ -20,15 +20,17 @@ import {
   Tag
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import type { CallTranscript, CallWithRelations } from "@/lib/api";
+import { downloadTextFile, toCsv } from "@/lib/csv";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 
 export default function History() {
   const { user } = useAuth();
-  const [calls, setCalls] = useState<any[]>([]);
-  const [transcripts, setTranscripts] = useState<any[]>([]);
+  const [calls, setCalls] = useState<CallWithRelations[]>([]);
+  const [transcripts, setTranscripts] = useState<CallTranscript[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [selectedCall, setSelectedCall] = useState<any>(null);
+  const [selectedCall, setSelectedCall] = useState<CallWithRelations | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [filterAgent, setFilterAgent] = useState("all");
   const [filterOutcome, setFilterOutcome] = useState("all");
@@ -52,14 +54,15 @@ export default function History() {
         .from('calls')
         .select(`
           *,
-          agents(name),
-          contacts(first_name, last_name, phone)
+          campaigns:campaign_id(name),
+          agents:agent_id(name),
+          contacts:contact_id(first_name, last_name, email, phone)
         `)
-        .in('status', ['completed', 'failed'])
+        .in('status', ['completed', 'failed', 'cancelled'])
         .order('created_at', { ascending: false });
 
       if (error) throw error;
-      setCalls(data || []);
+      setCalls((data as CallWithRelations[]) || []);
     } catch (error) {
       console.error('Error loading calls:', error);
       toast.error('Failed to load call history');
@@ -84,24 +87,66 @@ export default function History() {
     }
   };
 
-  const getOutcomeColor = (outcome: string) => {
+  const getOutcomeColor = (outcome: string | null) => {
     switch (outcome) {
-      case 'qualified': return 'bg-success text-success-foreground';
-      case 'resolved': return 'bg-success text-success-foreground';
+      case 'answered': return 'bg-success text-success-foreground';
       case 'completed': return 'bg-accent text-accent-foreground';
-      case 'not_interested': return 'bg-muted text-muted-foreground';
+      case 'no_answer':
+      case 'voicemail':
+      case 'busy': return 'bg-muted text-muted-foreground';
+      case 'failed': return 'bg-destructive text-destructive-foreground';
       default: return 'bg-secondary text-secondary-foreground';
     }
   };
 
+  const agentNames = Array.from(
+    new Set(calls.map(c => c.agents?.name).filter((name): name is string => Boolean(name)))
+  );
+
+  const handleExportHistory = () => {
+    if (filteredCalls.length === 0) {
+      toast.error('No calls to export');
+      return;
+    }
+
+    const csv = toCsv(
+      ['date', 'contact', 'phone', 'agent', 'campaign', 'duration_seconds', 'status', 'outcome'],
+      filteredCalls.map(call => [
+        call.created_at,
+        call.contacts ? `${call.contacts.first_name} ${call.contacts.last_name ?? ''}`.trim() : 'Unknown',
+        call.contacts?.phone ?? '',
+        call.agents?.name ?? '',
+        call.campaigns?.name ?? '',
+        call.duration_seconds ?? 0,
+        call.status ?? '',
+        call.outcome ?? '',
+      ])
+    );
+    downloadTextFile('call-history.csv', csv);
+    toast.success(`Exported ${filteredCalls.length} call record(s)`);
+  };
+
+  const handleDownloadTranscript = (call: CallWithRelations) => {
+    if (transcripts.length === 0) {
+      toast.error('No transcript lines to download');
+      return;
+    }
+    const content = transcripts
+      .map(t => `[${t.speaker === 'agent' ? 'Agent' : 'Contact'}] ${t.content}`)
+      .join('\n');
+    downloadTextFile(`transcript-${call.id.slice(0, 8)}.txt`, content, 'text/plain;charset=utf-8;');
+  };
+
   const filteredCalls = calls.filter(call => {
-    const contactName = call.contacts ? `${call.contacts.first_name} ${call.contacts.last_name}` : '';
+    const contactName = call.contacts ? `${call.contacts.first_name} ${call.contacts.last_name ?? ''}` : '';
     const agentName = call.agents?.name || '';
+    const campaignName = call.campaigns?.name || '';
     const matchesSearch = contactName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         (call.contacts?.phone || '').includes(searchTerm);
+                         (call.contacts?.phone || '').includes(searchTerm) ||
+                         campaignName.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesAgent = filterAgent === "all" || agentName === filterAgent;
     const matchesOutcome = filterOutcome === "all" || call.outcome === filterOutcome;
-    
+
     return matchesSearch && matchesAgent && matchesOutcome;
   });
 
@@ -143,26 +188,29 @@ export default function History() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Agents</SelectItem>
-                <SelectItem value="AI Agent 1">AI Agent 1</SelectItem>
-                <SelectItem value="AI Agent 2">AI Agent 2</SelectItem>
-                <SelectItem value="AI Agent 3">AI Agent 3</SelectItem>
+                {agentNames.map((agentName) => (
+                  <SelectItem key={agentName} value={agentName}>
+                    {agentName}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
-            
+
             <Select value={filterOutcome} onValueChange={setFilterOutcome}>
               <SelectTrigger className="w-48">
                 <SelectValue placeholder="Filter by Outcome" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Outcomes</SelectItem>
-                <SelectItem value="qualified">Qualified</SelectItem>
-                <SelectItem value="not_interested">Not Interested</SelectItem>
-                <SelectItem value="resolved">Resolved</SelectItem>
-                <SelectItem value="completed">Completed</SelectItem>
+                <SelectItem value="answered">Answered</SelectItem>
+                <SelectItem value="no_answer">No Answer</SelectItem>
+                <SelectItem value="busy">Busy</SelectItem>
+                <SelectItem value="voicemail">Voicemail</SelectItem>
+                <SelectItem value="failed">Failed</SelectItem>
               </SelectContent>
             </Select>
             
-            <Button variant="outline">
+            <Button variant="outline" onClick={handleExportHistory}>
               <Download className="h-4 w-4 mr-2" />
               Export
             </Button>
@@ -224,7 +272,7 @@ export default function History() {
                     <TableCell>
                       <div className="flex items-center gap-2">
                         <Tag className="h-4 w-4 text-muted-foreground" />
-                        {call.campaign_id || '-'}
+                        {call.campaigns?.name || call.campaign_id || '-'}
                       </div>
                     </TableCell>
                     <TableCell>
@@ -302,17 +350,19 @@ export default function History() {
                               <p className="text-sm text-muted-foreground bg-muted/30 p-3 rounded">{call.notes || 'No notes available'}</p>
                             </div>
                             
-                            <div className="flex gap-2">
-                              {call.recording_url && (
-                                <Button variant="outline">
-                                  <Play className="h-4 w-4 mr-2" />
-                                  Play Recording
-                                </Button>
+                            <div className="space-y-3">
+                              {call.recording_url && call.recording_url.startsWith('http') && (
+                                <div>
+                                  <h4 className="font-medium mb-2 text-sm">Call Recording</h4>
+                                  <audio controls className="w-full" src={call.recording_url} />
+                                </div>
                               )}
-                              <Button variant="outline">
-                                <Download className="h-4 w-4 mr-2" />
-                                Download Transcript
-                              </Button>
+                              <div className="flex gap-2">
+                                <Button variant="outline" onClick={() => handleDownloadTranscript(call)}>
+                                  <Download className="h-4 w-4 mr-2" />
+                                  Download Transcript
+                                </Button>
+                              </div>
                             </div>
                           </div>
                         </DialogContent>

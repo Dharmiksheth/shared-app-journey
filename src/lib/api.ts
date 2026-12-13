@@ -1,76 +1,126 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
+import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
+import { getLocalDayBounds } from "@/lib/constants";
 
-// Types
+// Base table row types
 export type Agent = Database['public']['Tables']['agents']['Row'];
 export type Campaign = Database['public']['Tables']['campaigns']['Row'];
 export type Contact = Database['public']['Tables']['contacts']['Row'];
 export type Call = Database['public']['Tables']['calls']['Row'];
 export type CallTranscript = Database['public']['Tables']['call_transcripts']['Row'];
 export type Profile = Database['public']['Tables']['profiles']['Row'];
+export type AnalyticsRecord = Database['public']['Tables']['analytics']['Row'];
+export type CampaignContact = Database['public']['Tables']['campaign_contacts']['Row'];
+
+// Joined query result types
+export interface CampaignWithRelations extends Campaign {
+  agents: Pick<Agent, 'name'> | null;
+  campaign_contacts: Array<{
+    id: string;
+    status: string | null;
+    contacts: Pick<Contact, 'first_name' | 'last_name' | 'email'> | null;
+  }>;
+}
+
+export interface CampaignDetail extends Campaign {
+  agents: Pick<Agent, 'name' | 'voice_settings' | 'personality_settings'> | null;
+  campaign_contacts: Array<{
+    id: string;
+    status: string | null;
+    contacts: Contact | null;
+  }>;
+}
+
+export interface CallWithRelations extends Call {
+  campaigns: Pick<Campaign, 'name'> | null;
+  agents: Pick<Agent, 'name'> | null;
+  contacts: Pick<Contact, 'first_name' | 'last_name' | 'email' | 'phone'> | null;
+}
+
+export interface CallDetail extends Call {
+  campaigns: Pick<Campaign, 'name'> | null;
+  agents: Pick<Agent, 'name' | 'voice_settings'> | null;
+  contacts: Contact | null;
+  call_transcripts: CallTranscript[];
+}
+
+export interface DashboardMetrics {
+  activeCallsCount: number;
+  dailyVolume: number;
+  successRate: number;
+  totalCalls: number;
+}
+
+export type RealtimeTable = 'calls' | 'campaigns' | 'call_transcripts' | 'analytics';
+
+async function requireAuthenticatedUserId(): Promise<string> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error('User not authenticated');
+  return user.id;
+}
 
 // Agent API functions
 export const agentAPI = {
-  async getAll() {
+  async getAll(): Promise<Agent[]> {
     const { data, error } = await supabase
       .from('agents')
       .select('*')
       .order('created_at', { ascending: false });
-    
+
     if (error) throw error;
     return data || [];
   },
 
-  async getById(id: string) {
+  async getById(id: string): Promise<Agent> {
     const { data, error } = await supabase
       .from('agents')
       .select('*')
       .eq('id', id)
       .single();
-    
+
     if (error) throw error;
     return data;
   },
 
-  async create(agent: Omit<Agent, 'id' | 'created_at' | 'updated_at' | 'user_id'>) {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('User not authenticated');
+  async create(agent: Omit<Database['public']['Tables']['agents']['Insert'], 'id' | 'created_at' | 'updated_at' | 'user_id'>): Promise<Agent> {
+    const userId = await requireAuthenticatedUserId();
 
     const { data, error } = await supabase
       .from('agents')
-      .insert({ ...agent, user_id: user.id })
+      .insert({ ...agent, user_id: userId })
       .select()
       .single();
-    
+
     if (error) throw error;
     return data;
   },
 
-  async update(id: string, updates: Partial<Omit<Agent, 'id' | 'created_at' | 'updated_at' | 'user_id'>>) {
+  async update(id: string, updates: Database['public']['Tables']['agents']['Update']): Promise<Agent> {
     const { data, error } = await supabase
       .from('agents')
       .update(updates)
       .eq('id', id)
       .select()
       .single();
-    
+
     if (error) throw error;
     return data;
   },
 
-  async delete(id: string) {
+  async delete(id: string): Promise<void> {
     const { error } = await supabase
       .from('agents')
       .delete()
       .eq('id', id);
-    
+
     if (error) throw error;
   }
 };
 
 // Campaign API functions
 export const campaignAPI = {
-  async getAll() {
+  async getAll(): Promise<CampaignWithRelations[]> {
     const { data, error } = await supabase
       .from('campaigns')
       .select(`
@@ -83,12 +133,12 @@ export const campaignAPI = {
         )
       `)
       .order('created_at', { ascending: false });
-    
+
     if (error) throw error;
-    return data || [];
+    return (data as CampaignWithRelations[]) || [];
   },
 
-  async getById(id: string) {
+  async getById(id: string): Promise<CampaignDetail> {
     const { data, error } = await supabase
       .from('campaigns')
       .select(`
@@ -102,47 +152,47 @@ export const campaignAPI = {
       `)
       .eq('id', id)
       .single();
-    
+
     if (error) throw error;
-    return data;
+    return data as CampaignDetail;
   },
 
-  async create(campaign: Omit<Campaign, 'id' | 'created_at' | 'updated_at' | 'user_id'>) {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('User not authenticated');
+  async create(campaign: Omit<Database['public']['Tables']['campaigns']['Insert'], 'id' | 'created_at' | 'updated_at' | 'user_id'>): Promise<Campaign> {
+    const userId = await requireAuthenticatedUserId();
 
     const { data, error } = await supabase
       .from('campaigns')
-      .insert({ ...campaign, user_id: user.id })
+      .insert({ ...campaign, user_id: userId })
       .select()
       .single();
-    
+
     if (error) throw error;
     return data;
   },
 
-  async update(id: string, updates: Partial<Omit<Campaign, 'id' | 'created_at' | 'updated_at' | 'user_id'>>) {
+  async update(id: string, updates: Database['public']['Tables']['campaigns']['Update']): Promise<Campaign> {
     const { data, error } = await supabase
       .from('campaigns')
       .update(updates)
       .eq('id', id)
       .select()
       .single();
-    
+
     if (error) throw error;
     return data;
   },
 
-  async delete(id: string) {
+  async delete(id: string): Promise<void> {
     const { error } = await supabase
       .from('campaigns')
       .delete()
       .eq('id', id);
-    
+
     if (error) throw error;
   },
 
-  async addContacts(campaignId: string, contactIds: string[]) {
+  async addContacts(campaignId: string, contactIds: string[]): Promise<CampaignContact[]> {
+    if (contactIds.length === 0) return [];
     const campaignContacts = contactIds.map(contactId => ({
       campaign_id: campaignId,
       contact_id: contactId,
@@ -153,84 +203,95 @@ export const campaignAPI = {
       .from('campaign_contacts')
       .insert(campaignContacts)
       .select();
-    
+
     if (error) throw error;
-    return data;
+    return data || [];
+  },
+
+  async syncContacts(campaignId: string, contactIds: string[]): Promise<void> {
+    const { error: deleteError } = await supabase
+      .from('campaign_contacts')
+      .delete()
+      .eq('campaign_id', campaignId);
+
+    if (deleteError) throw deleteError;
+
+    if (contactIds.length > 0) {
+      await this.addContacts(campaignId, contactIds);
+    }
   }
 };
 
 // Contact API functions
 export const contactAPI = {
-  async getAll() {
+  async getAll(): Promise<Contact[]> {
     const { data, error } = await supabase
       .from('contacts')
       .select('*')
       .order('created_at', { ascending: false });
-    
+
     if (error) throw error;
     return data || [];
   },
 
-  async getById(id: string) {
+  async getById(id: string): Promise<Contact> {
     const { data, error } = await supabase
       .from('contacts')
       .select('*')
       .eq('id', id)
       .single();
-    
+
     if (error) throw error;
     return data;
   },
 
-  async create(contact: Omit<Contact, 'id' | 'created_at' | 'updated_at' | 'user_id'>) {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('User not authenticated');
+  async create(contact: Omit<Database['public']['Tables']['contacts']['Insert'], 'id' | 'created_at' | 'updated_at' | 'user_id'>): Promise<Contact> {
+    const userId = await requireAuthenticatedUserId();
 
     const { data, error } = await supabase
       .from('contacts')
-      .insert({ ...contact, user_id: user.id })
+      .insert({ ...contact, user_id: userId })
       .select()
       .single();
-    
+
     if (error) throw error;
     return data;
   },
 
-  async update(id: string, updates: Partial<Omit<Contact, 'id' | 'created_at' | 'updated_at' | 'user_id'>>) {
+  async update(id: string, updates: Database['public']['Tables']['contacts']['Update']): Promise<Contact> {
     const { data, error } = await supabase
       .from('contacts')
       .update(updates)
       .eq('id', id)
       .select()
       .single();
-    
+
     if (error) throw error;
     return data;
   },
 
-  async delete(id: string) {
+  async delete(id: string): Promise<void> {
     const { error } = await supabase
       .from('contacts')
       .delete()
       .eq('id', id);
-    
+
     if (error) throw error;
   },
 
-  async bulkImport(contacts: Omit<Contact, 'id' | 'created_at' | 'updated_at' | 'user_id'>[]) {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('User not authenticated');
+  async bulkImport(contacts: Omit<Database['public']['Tables']['contacts']['Insert'], 'id' | 'created_at' | 'updated_at' | 'user_id'>[]): Promise<Contact[]> {
+    const userId = await requireAuthenticatedUserId();
 
     const contactsWithUserId = contacts.map(contact => ({
       ...contact,
-      user_id: user.id
+      user_id: userId
     }));
 
     const { data, error } = await supabase
       .from('contacts')
       .insert(contactsWithUserId)
       .select();
-    
+
     if (error) throw error;
     return data || [];
   }
@@ -238,7 +299,7 @@ export const contactAPI = {
 
 // Call API functions
 export const callAPI = {
-  async getAll() {
+  async getAll(): Promise<CallWithRelations[]> {
     const { data, error } = await supabase
       .from('calls')
       .select(`
@@ -248,12 +309,12 @@ export const callAPI = {
         contacts:contact_id (first_name, last_name, email, phone)
       `)
       .order('created_at', { ascending: false });
-    
+
     if (error) throw error;
-    return data || [];
+    return (data as CallWithRelations[]) || [];
   },
 
-  async getById(id: string) {
+  async getById(id: string): Promise<CallDetail> {
     const { data, error } = await supabase
       .from('calls')
       .select(`
@@ -265,33 +326,32 @@ export const callAPI = {
       `)
       .eq('id', id)
       .single();
-    
+
     if (error) throw error;
-    return data;
+    return data as CallDetail;
   },
 
-  async create(call: Omit<Call, 'id' | 'created_at' | 'updated_at' | 'user_id'>) {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('User not authenticated');
+  async create(call: Omit<Database['public']['Tables']['calls']['Insert'], 'id' | 'created_at' | 'updated_at' | 'user_id'>): Promise<Call> {
+    const userId = await requireAuthenticatedUserId();
 
     const { data, error } = await supabase
       .from('calls')
-      .insert({ ...call, user_id: user.id })
+      .insert({ ...call, user_id: userId })
       .select()
       .single();
-    
+
     if (error) throw error;
     return data;
   },
 
-  async update(id: string, updates: Partial<Omit<Call, 'id' | 'created_at' | 'updated_at' | 'user_id'>>) {
+  async update(id: string, updates: Database['public']['Tables']['calls']['Update']): Promise<Call> {
     const { data, error } = await supabase
       .from('calls')
       .update(updates)
       .eq('id', id)
       .select()
       .single();
-    
+
     if (error) throw error;
     return data;
   }
@@ -299,52 +359,52 @@ export const callAPI = {
 
 // Analytics API functions
 export const analyticsAPI = {
-  async getDashboardMetrics() {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('User not authenticated');
+  async getDashboardMetrics(): Promise<DashboardMetrics> {
+    const userId = await requireAuthenticatedUserId();
+    const { startIso, endIso } = getLocalDayBounds();
 
-    // Get active calls count
-    const { data: activeCalls } = await supabase
-      .from('calls')
-      .select('id')
-      .eq('status', 'in_progress')
-      .eq('user_id', user.id);
+    const [activeRes, todayRes, answeredRes, totalRes] = await Promise.all([
+      supabase
+        .from('calls')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'in_progress')
+        .eq('user_id', userId),
+      supabase
+        .from('calls')
+        .select('id', { count: 'exact', head: true })
+        .gte('created_at', startIso)
+        .lt('created_at', endIso)
+        .eq('user_id', userId),
+      supabase
+        .from('calls')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'completed')
+        .eq('outcome', 'answered')
+        .eq('user_id', userId),
+      supabase
+        .from('calls')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId),
+    ]);
 
-    // Get today's call volume
-    const today = new Date().toISOString().split('T')[0];
-    const { data: todayCalls } = await supabase
-      .from('calls')
-      .select('id')
-      .gte('created_at', `${today}T00:00:00Z`)
-      .lt('created_at', `${today}T23:59:59Z`)
-      .eq('user_id', user.id);
+    if (activeRes.error) throw activeRes.error;
+    if (todayRes.error) throw todayRes.error;
+    if (answeredRes.error) throw answeredRes.error;
+    if (totalRes.error) throw totalRes.error;
 
-    // Get success rate (completed calls / total calls)
-    const { data: completedCalls } = await supabase
-      .from('calls')
-      .select('id')
-      .eq('status', 'completed')
-      .eq('outcome', 'answered')
-      .eq('user_id', user.id);
-
-    const { data: totalCalls } = await supabase
-      .from('calls')
-      .select('id')
-      .eq('user_id', user.id);
-
-    const successRate = totalCalls && totalCalls.length > 0 
-      ? Math.round((completedCalls?.length || 0) / totalCalls.length * 100)
-      : 0;
+    const totalCalls = totalRes.count ?? 0;
+    const answeredCalls = answeredRes.count ?? 0;
+    const successRate = totalCalls > 0 ? Math.round((answeredCalls / totalCalls) * 100) : 0;
 
     return {
-      activeCallsCount: activeCalls?.length || 0,
-      dailyVolume: todayCalls?.length || 0,
+      activeCallsCount: activeRes.count ?? 0,
+      dailyVolume: todayRes.count ?? 0,
       successRate,
-      totalCalls: totalCalls?.length || 0
+      totalCalls,
     };
   },
 
-  async getCallHistory(limit = 50) {
+  async getCallHistory(limit = 50): Promise<CallWithRelations[]> {
     const { data, error } = await supabase
       .from('calls')
       .select(`
@@ -355,9 +415,9 @@ export const analyticsAPI = {
       `)
       .order('created_at', { ascending: false })
       .limit(limit);
-    
+
     if (error) throw error;
-    return data || [];
+    return (data as CallWithRelations[]) || [];
   },
 
   async getCampaignPerformance() {
@@ -375,7 +435,7 @@ export const analyticsAPI = {
           duration_seconds
         )
       `);
-    
+
     if (error) throw error;
     return data || [];
   }
@@ -383,51 +443,52 @@ export const analyticsAPI = {
 
 // Profile API functions
 export const profileAPI = {
-  async get() {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('User not authenticated');
+  async get(): Promise<Profile | null> {
+    const userId = await requireAuthenticatedUserId();
 
     const { data, error } = await supabase
       .from('profiles')
       .select('*')
-      .eq('user_id', user.id)
+      .eq('user_id', userId)
       .single();
-    
+
     if (error && error.code !== 'PGRST116') throw error;
     return data;
   },
 
-  async update(updates: Partial<Omit<Profile, 'id' | 'created_at' | 'updated_at' | 'user_id'>>) {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('User not authenticated');
+  async update(updates: Database['public']['Tables']['profiles']['Update']): Promise<Profile> {
+    const userId = await requireAuthenticatedUserId();
 
     const { data, error } = await supabase
       .from('profiles')
-      .upsert({ 
-        user_id: user.id,
-        ...updates
-      })
+      .upsert(
+        {
+          user_id: userId,
+          ...updates,
+        },
+        { onConflict: 'user_id' }
+      )
       .select()
       .single();
-    
+
     if (error) throw error;
     return data;
   }
 };
 
 // Real-time subscriptions
-export const subscribeToTable = (
-  table: 'calls' | 'campaigns' | 'call_transcripts' | 'analytics',
-  callback: (payload: any) => void
+export const subscribeToTable = <T extends Record<string, unknown>>(
+  table: RealtimeTable,
+  callback: (payload: RealtimePostgresChangesPayload<T>) => void
 ) => {
   const channel = supabase
-    .channel(`${table}-changes`)
+    .channel(`${table}-changes-${crypto.randomUUID()}`)
     .on(
       'postgres_changes',
       {
         event: '*',
         schema: 'public',
-        table: table
+        table
       },
       callback
     )

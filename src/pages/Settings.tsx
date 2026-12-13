@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { profileAPI } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
@@ -43,7 +43,15 @@ import {
   MoreVertical
 } from "lucide-react";
 
-const teamMembers = [
+const teamMembers: Array<{
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  status: string;
+  lastLogin: string;
+  avatar: string | null;
+}> = [
   {
     id: "1",
     name: "John Smith",
@@ -143,19 +151,14 @@ export default function Settings() {
     confirm: ""
   });
 
-  // Load user profile and auth data
-  useEffect(() => {
-    loadUserData();
-  }, []);
-
-  const loadUserData = async () => {
+  const loadUserData = useCallback(async () => {
     try {
       setIsLoading(true);
       const { data: { user } } = await supabase.auth.getUser();
-      
+
       if (user) {
         setUserProfile(prev => ({ ...prev, email: user.email || "" }));
-        
+
         const profile = await profileAPI.get();
         if (profile) {
           setUserProfile(prev => ({
@@ -163,7 +166,7 @@ export default function Settings() {
             firstName: profile.first_name || "",
             lastName: profile.last_name || "",
           }));
-          
+
           setCompanySettings(prev => ({
             ...prev,
             companyName: profile.company_name || "",
@@ -180,7 +183,12 @@ export default function Settings() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [toast]);
+
+  // Load user profile and auth data
+  useEffect(() => {
+    loadUserData();
+  }, [loadUserData]);
 
   const handleSaveProfile = async () => {
     try {

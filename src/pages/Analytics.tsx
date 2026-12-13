@@ -34,10 +34,30 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { useAuth } from "@/contexts/AuthContext";
-import { callAPI, campaignAPI, agentAPI, contactAPI, analyticsAPI } from "@/lib/api";
+import { callAPI, campaignAPI, agentAPI, contactAPI } from "@/lib/api";
+import { getLocalDayBounds, isSuccessfulCall } from "@/lib/constants";
 import { toast } from "sonner";
 
 const COLORS = ['hsl(var(--primary))', 'hsl(var(--success))', 'hsl(var(--warning))', 'hsl(var(--accent))', 'hsl(var(--secondary))'];
+
+interface CallVolumePoint {
+  name: string;
+  calls: number;
+  successful: number;
+}
+
+interface PerformancePoint {
+  name: string;
+  calls: number;
+  success: number;
+  rate: number;
+}
+
+interface OutcomePoint {
+  name: string;
+  value: number;
+  color: string;
+}
 
 export default function Analytics() {
   const { user } = useAuth();
@@ -50,10 +70,10 @@ export default function Analytics() {
     activeContacts: 0,
     dailyVolume: 0
   });
-  const [callVolumeData, setCallVolumeData] = useState<any[]>([]);
-  const [campaignPerformanceData, setCampaignPerformanceData] = useState<any[]>([]);
-  const [agentPerformanceData, setAgentPerformanceData] = useState<any[]>([]);
-  const [outcomeDistribution, setOutcomeDistribution] = useState<any[]>([]);
+  const [callVolumeData, setCallVolumeData] = useState<CallVolumePoint[]>([]);
+  const [campaignPerformanceData, setCampaignPerformanceData] = useState<PerformancePoint[]>([]);
+  const [agentPerformanceData, setAgentPerformanceData] = useState<PerformancePoint[]>([]);
+  const [outcomeDistribution, setOutcomeDistribution] = useState<OutcomePoint[]>([]);
 
   useEffect(() => {
     if (user) {
@@ -64,35 +84,44 @@ export default function Analytics() {
   const loadAnalytics = async () => {
     setIsLoading(true);
     try {
-      const [calls, campaigns, agents, contacts, dashboardMetrics] = await Promise.all([
+      const [calls, campaigns, agents, contacts] = await Promise.all([
         callAPI.getAll(),
         campaignAPI.getAll(),
         agentAPI.getAll(),
         contactAPI.getAll(),
-        analyticsAPI.getDashboardMetrics()
       ]);
+
+      const { startIso, endIso } = getLocalDayBounds();
+      const startMs = Date.parse(startIso);
+      const endMs = Date.parse(endIso);
+      const dailyVolume = calls.filter((c) => {
+        const createdMs = Date.parse(c.created_at);
+        return createdMs >= startMs && createdMs < endMs;
+      }).length;
+      const successfulTotal = calls.filter(isSuccessfulCall).length;
+      const successRate = calls.length > 0 ? Math.round((successfulTotal / calls.length) * 100) : 0;
 
       // Set metrics
       setMetrics({
-        totalCalls: dashboardMetrics.totalCalls || calls.length,
-        successRate: dashboardMetrics.successRate || 0,
+        totalCalls: calls.length,
+        successRate,
         activeContacts: contacts.length,
-        dailyVolume: dashboardMetrics.dailyVolume || 0
+        dailyVolume
       });
 
       // Calculate call volume by day
       const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
       const callsByDay: Record<string, { calls: number; successful: number }> = {};
       dayNames.forEach(day => { callsByDay[day] = { calls: 0, successful: 0 }; });
-      
-      calls.forEach((call: any) => {
+
+      calls.forEach((call) => {
         const day = dayNames[new Date(call.created_at).getDay()];
         callsByDay[day].calls++;
-        if (call.outcome === 'answered' || call.status === 'completed') {
+        if (isSuccessfulCall(call)) {
           callsByDay[day].successful++;
         }
       });
-      
+
       setCallVolumeData(dayNames.map(day => ({
         name: day,
         calls: callsByDay[day].calls,
@@ -100,34 +129,30 @@ export default function Analytics() {
       })));
 
       // Calculate campaign performance
-      const campaignStats = campaigns.map((campaign: any) => {
-        const campaignCalls = calls.filter((c: any) => c.campaign_id === campaign.id);
-        const successfulCalls = campaignCalls.filter((c: any) => 
-          c.outcome === 'answered' || c.status === 'completed'
-        );
+      const campaignStats = campaigns.map((campaign) => {
+        const campaignCalls = calls.filter((c) => c.campaign_id === campaign.id);
+        const successfulCalls = campaignCalls.filter(isSuccessfulCall);
         return {
           name: campaign.name?.substring(0, 12) || 'Campaign',
           calls: campaignCalls.length,
           success: successfulCalls.length,
-          rate: campaignCalls.length > 0 
-            ? Math.round((successfulCalls.length / campaignCalls.length) * 100) 
+          rate: campaignCalls.length > 0
+            ? Math.round((successfulCalls.length / campaignCalls.length) * 100)
             : 0
         };
       }).slice(0, 5);
       setCampaignPerformanceData(campaignStats);
 
       // Calculate agent performance
-      const agentStats = agents.map((agent: any) => {
-        const agentCalls = calls.filter((c: any) => c.agent_id === agent.id);
-        const successfulCalls = agentCalls.filter((c: any) => 
-          c.outcome === 'answered' || c.status === 'completed'
-        );
+      const agentStats = agents.map((agent) => {
+        const agentCalls = calls.filter((c) => c.agent_id === agent.id);
+        const successfulCalls = agentCalls.filter(isSuccessfulCall);
         return {
           name: agent.name || 'Agent',
           calls: agentCalls.length,
           success: successfulCalls.length,
-          rate: agentCalls.length > 0 
-            ? Math.round((successfulCalls.length / agentCalls.length) * 100) 
+          rate: agentCalls.length > 0
+            ? Math.round((successfulCalls.length / agentCalls.length) * 100)
             : 0
         };
       });
@@ -135,13 +160,13 @@ export default function Analytics() {
 
       // Calculate outcome distribution
       const outcomes: Record<string, number> = {};
-      calls.forEach((call: any) => {
+      calls.forEach((call) => {
         const outcome = call.outcome || call.status || 'unknown';
         outcomes[outcome] = (outcomes[outcome] || 0) + 1;
       });
-      
+
       const outcomeData = Object.entries(outcomes).map(([name, value], index) => ({
-        name: name.replace('_', ' ').replace('-', ' '),
+        name: name.replace(/_/g, ' ').replace(/-/g, ' '),
         value,
         color: COLORS[index % COLORS.length]
       }));
