@@ -199,7 +199,7 @@ ${(knowledgeBase || 'No knowledge base was provided.').slice(0, 12000)}`;
     const isGemini = aiProvider.url.includes('generativelanguage');
     const askModel = async (model: string, withReasoningOff: boolean) => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9000); // Twilio gives webhooks about 15 seconds
+      const timer = setTimeout(() => controller.abort(), 4000); // Twilio trial accounts wait only 5 seconds for a webhook (15 on paid accounts)
       try {
         const body: Record<string, unknown> = { model, messages: conversationMessages, max_tokens: 250, temperature: 0.4 };
         // Gemini 2.5 "thinks" before answering, which adds long pauses on a phone call. Turn it off.
