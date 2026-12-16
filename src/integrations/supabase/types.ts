@@ -130,7 +130,6 @@ export type Database = {
       calls: {
         Row: {
           agent_id: string
-          ai_summary: string | null
           campaign_id: string | null
           contact_id: string
           created_at: string
@@ -142,17 +141,14 @@ export type Database = {
           outcome: string | null
           recording_url: string | null
           scheduled_at: string | null
-          sentiment: string | null
           started_at: string | null
           status: string | null
-          twilio_call_sid: string | null
           updated_at: string
           user_id: string
         }
         ComputedFields: never
         Insert: {
           agent_id: string
-          ai_summary?: string | null
           campaign_id?: string | null
           contact_id: string
           created_at?: string
@@ -164,16 +160,13 @@ export type Database = {
           outcome?: string | null
           recording_url?: string | null
           scheduled_at?: string | null
-          sentiment?: string | null
           started_at?: string | null
           status?: string | null
-          twilio_call_sid?: string | null
           updated_at?: string
           user_id: string
         }
         Update: {
           agent_id?: string
-          ai_summary?: string | null
           campaign_id?: string | null
           contact_id?: string
           created_at?: string
@@ -185,10 +178,8 @@ export type Database = {
           outcome?: string | null
           recording_url?: string | null
           scheduled_at?: string | null
-          sentiment?: string | null
           started_at?: string | null
           status?: string | null
-          twilio_call_sid?: string | null
           updated_at?: string
           user_id?: string
         }
